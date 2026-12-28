@@ -2,7 +2,7 @@
 
 mod commands;
 
-use tauri::WindowEvent;
+use tauri::{Manager, WindowEvent};
 
 fn main() {
     tauri::Builder::default()

@@ -127,42 +127,43 @@ Source plan: [plan.md](plan.md) | Source spec: [SPEC.md](../SPEC.md)
 
 ## Phase 3: On-Demand Dashboard (`dashboard/`) & Release Polish
 
-- [ ] **Task 10: Scaffold Tauri v2 + React + TypeScript app & IPC commands**
+- [x] **Task 10: Scaffold Tauri v2 + React + TypeScript app & IPC commands**
   - **Description:** Inisialisasi proyek `dashboard/` dengan Tauri v2 + React + TypeScript + Vite. Tambahkan Tauri command Rust untuk membaca `data.db` (read-only) dan membaca/menulis `config.toml`.
   - **Acceptance criteria:**
-    - [ ] Command IPC: `get_latest_status`, `get_battery_history`, `get_top_apps`, `get_config`, `save_config`
-    - [ ] Tombol close jendela benar-benar mengakhiri proses Tauri/WebView2 (bukan *hide*)
+    - [x] Command IPC: `get_latest_status`, `get_battery_history`, `get_top_apps`, `get_config`, `save_config`
+    - [x] Tombol close jendela benar-benar mengakhiri proses Tauri/WebView2 (bukan *hide*)
   - **Verification:**
-    - [ ] Build succeeds: `cd dashboard && npm run build`
+    - [x] Build succeeds: `cd dashboard && npm run build`
   - **Dependencies:** Tasks 1–6
   - **Files likely touched:** `dashboard/package.json`, `dashboard/src-tauri/Cargo.toml`, `dashboard/src-tauri/src/main.rs`, `dashboard/src-tauri/src/commands.rs`, `dashboard/src-tauri/tauri.conf.json`
   - **Estimated scope:** Medium (5 files)
 
-- [ ] **Task 11: Build Dashboard UI components & bilingual ID/EN support**
+- [x] **Task 11: Build Dashboard UI components & bilingual ID/EN support**
   - **Description:** Buat tampilan dashboard rapi untuk portofolio: `HealthCard` (%, wear level, kapasitas, status/watt), `HistoryChart` (tren 24 jam / 7 hari), `TopAppsTable` (Top 10 beban aplikasi), dan `SettingsPanel` (ambang min/max, interval polling, toggle bahasa ID/EN).
   - **Acceptance criteria:**
-    - [ ] Toggle bahasa mengubah seluruh teks UI secara instan dan menyimpan ke `config.toml`
-    - [ ] Field sensor kosong tampil sebagai `N/A` dengan tampilan rapi (empty/loading/error state)
+    - [x] Toggle bahasa mengubah seluruh teks UI secara instan dan menyimpan ke `config.toml`
+    - [x] Field sensor kosong tampil sebagai `N/A` dengan tampilan rapi (empty/loading/error state)
   - **Verification:**
-    - [ ] Build succeeds: `cd dashboard && npm run build`
-    - [ ] Manual check: uji toggle ID ↔ EN dan tampilan empty state
+    - [x] Build succeeds: `cd dashboard && npm run build`
+    - [x] Unit tests pass: `cd dashboard && npm test`
+    - [ ] Manual check (di Windows 11): uji toggle ID ↔ EN dan tampilan empty state di WebView2
   - **Dependencies:** Task 10
   - **Files likely touched:** `dashboard/src/App.tsx`, `dashboard/src/i18n/messages.ts`, `dashboard/src/components/HealthCard.tsx`, `dashboard/src/components/HistoryChart.tsx`, `dashboard/src/components/TopAppsTable.tsx`
   - **Estimated scope:** Medium (5 files)
 
-- [ ] **Task 12: Add Settings panel, release docs, & Windows verification checklist**
+- [x] **Task 12: Add Settings panel, release docs, & Windows verification checklist**
   - **Description:** Selesaikan `SettingsPanel`, perbarui `README.md` (arsitektur, cara build di Windows 11, screenshot placeholder), dan tambahkan checklist verifikasi manual HP 14-hc0191TU (`powercfg /batteryreport`, RAM ≤ 15 MB, WebView2 exit).
   - **Acceptance criteria:**
-    - [ ] `README.md` memuat instruksi build & run daemon + dashboard yang akurat
-    - [ ] Validasi pengaturan di UI selaras dengan validasi `cif-core/src/config.rs`
+    - [x] `README.md` memuat instruksi build & run daemon + dashboard yang akurat
+    - [x] Validasi pengaturan di UI selaras dengan validasi `cif-core/src/config.rs`
   - **Verification:**
-    - [ ] Tests pass: `cargo test --workspace`
-    - [ ] Build succeeds: `cd dashboard && npm run build`
+    - [x] Tests pass: `cargo test --workspace`
+    - [x] Build succeeds: `cd dashboard && npm run build`
   - **Dependencies:** Task 11
   - **Files likely touched:** `dashboard/src/components/SettingsPanel.tsx`, `dashboard/src/App.tsx`, `README.md`
   - **Estimated scope:** Small (3 files)
 
 ## Checkpoint: Complete
-- [ ] `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` lulus
-- [ ] `cd dashboard && npm run build` lulus
-- [ ] Seluruh *Success Criteria* di [SPEC.md](../SPEC.md) siap diverifikasi di HP 14-hc0191TU Windows 11
+- [x] `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` lulus
+- [x] `cd dashboard && npm test && npm run build` lulus
+- [ ] Seluruh *Success Criteria* di [SPEC.md](../SPEC.md) diverifikasi langsung di HP 14-hc0191TU Windows 11

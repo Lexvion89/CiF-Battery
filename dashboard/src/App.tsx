@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { HealthCard } from "./components/HealthCard";
 import { HistoryChart } from "./components/HistoryChart";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { TopAppsTable } from "./components/TopAppsTable";
 import { MESSAGES } from "./i18n/messages";
 import type { AppConfig, BatterySample, BatteryStatusDto, Language, ProcessLoad } from "./types";
@@ -58,6 +59,11 @@ export default function App() {
     } catch (err) {
       setError(String(err));
     }
+  };
+
+  const handleSaveConfig = async (next: AppConfig) => {
+    await saveConfig(next);
+    setCfg(next);
   };
 
   return (
@@ -116,6 +122,7 @@ export default function App() {
             lang={lang}
           />
           <TopAppsTable apps={apps} lang={lang} />
+          <SettingsPanel cfg={cfg} lang={lang} onSave={handleSaveConfig} />
         </>
       )}
     </main>
