@@ -61,7 +61,11 @@ Letakkan `cif-daemon.exe` dan `cif-dashboard.exe` di **folder yang sama** agar m
 
 ## Screenshot
 
-_Placeholder — tambahkan screenshot dari HP AI 14-hc0191TU Windows 11 setelah verifikasi lokal._
+Tampilan asli dari **HP AI 14-hc0191TU (Windows 11)**:
+
+![CiF Battery — Status Kesehatan & Riwayat](docs/screenshots/dashboard-overview.png)
+
+![CiF Battery — Top 10 Aplikasi & Pengaturan](docs/screenshots/dashboard-apps-settings.png)
 
 ## Checklist Verifikasi Manual (Windows 11 — HP AI 14-hc0191TU)
 
