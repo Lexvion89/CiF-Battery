@@ -1,10 +1,33 @@
+#[cfg(not(windows))]
 pub mod mock;
 #[cfg(windows)]
 pub mod windows;
 
 use cif_core::model::ProcessMetric;
-use cif_core::traits::CoreResult;
+use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+pub fn default_battery_provider() -> Box<dyn BatteryProvider> {
+    #[cfg(windows)]
+    {
+        Box::new(windows::WindowsBatteryProvider)
+    }
+    #[cfg(not(windows))]
+    {
+        Box::new(mock::MockBatteryProvider)
+    }
+}
+
+pub fn default_notifier() -> Box<dyn Notifier> {
+    #[cfg(windows)]
+    {
+        Box::new(windows::WindowsToastNotifier)
+    }
+    #[cfg(not(windows))]
+    {
+        Box::new(mock::LogNotifier)
+    }
+}
 
 pub struct SysinfoProcessProvider {
     system: System,

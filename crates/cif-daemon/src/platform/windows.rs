@@ -1,1 +1,263 @@
-// Windows platform adapters implemented in Task 8.
+use std::ffi::c_void;
+use std::mem::size_of;
+
+use cif_core::model::{AlertEvent, BatterySample, Language};
+use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
+use tauri_winrt_notification::{Duration, Sound, Toast};
+use windows::core::PCWSTR;
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+    SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
+    SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::Power::{
+    BatteryInformation, CallNtPowerInformation, GetSystemPowerStatus, SystemBatteryState,
+    BATTERY_INFORMATION, BATTERY_QUERY_INFORMATION, BATTERY_UNKNOWN_CAPACITY, BATTERY_UNKNOWN_RATE,
+    GUID_DEVICE_BATTERY, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG,
+    SYSTEM_BATTERY_STATE, SYSTEM_POWER_STATUS,
+};
+use windows::Win32::System::IO::DeviceIoControl;
+
+#[derive(Default)]
+pub struct WindowsBatteryProvider;
+
+#[derive(Default)]
+struct StaticBatteryMeta {
+    design_capacity_mwh: Option<u32>,
+    full_charge_capacity_mwh: Option<u32>,
+    cycle_count: Option<u32>,
+}
+
+fn query_battery_static_meta() -> StaticBatteryMeta {
+    let mut meta = StaticBatteryMeta::default();
+    unsafe {
+        let Ok(dev_info) = SetupDiGetClassDevsW(
+            Some(&GUID_DEVICE_BATTERY),
+            PCWSTR::null(),
+            None,
+            DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+        ) else {
+            return meta;
+        };
+
+        let mut iface_data = SP_DEVICE_INTERFACE_DATA {
+            cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+            ..Default::default()
+        };
+
+        let mut index = 0u32;
+        while SetupDiEnumDeviceInterfaces(
+            dev_info,
+            None,
+            &GUID_DEVICE_BATTERY,
+            index,
+            &mut iface_data,
+        )
+        .is_ok()
+        {
+            index += 1;
+            let mut required_size = 0u32;
+            let _ = SetupDiGetDeviceInterfaceDetailW(
+                dev_info,
+                &iface_data,
+                None,
+                0,
+                Some(&mut required_size),
+                None,
+            );
+            if required_size == 0 {
+                continue;
+            }
+
+            let mut buf = vec![0u8; required_size as usize];
+            let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+
+            if SetupDiGetDeviceInterfaceDetailW(
+                dev_info,
+                &iface_data,
+                Some(detail),
+                required_size,
+                None,
+                None,
+            )
+            .is_err()
+            {
+                continue;
+            }
+
+            let path_ptr = (*detail).DevicePath.as_ptr();
+            let Ok(handle) = CreateFileW(
+                PCWSTR(path_ptr),
+                0x8000_0000 | 0x4000_0000, // GENERIC_READ | GENERIC_WRITE (required by battery IOCTL)
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                HANDLE::default(),
+            ) else {
+                continue;
+            };
+
+            if handle == INVALID_HANDLE_VALUE {
+                continue;
+            }
+
+            let wait_ms = 0u32;
+            let mut battery_tag = 0u32;
+            let mut bytes_ret = 0u32;
+            let got_tag = DeviceIoControl(
+                handle,
+                IOCTL_BATTERY_QUERY_TAG,
+                Some(&wait_ms as *const u32 as *const c_void),
+                size_of::<u32>() as u32,
+                Some(&mut battery_tag as *mut u32 as *mut c_void),
+                size_of::<u32>() as u32,
+                Some(&mut bytes_ret),
+                None,
+            )
+            .is_ok()
+                && battery_tag != 0;
+
+            if got_tag {
+                let query = BATTERY_QUERY_INFORMATION {
+                    BatteryTag: battery_tag,
+                    InformationLevel: BatteryInformation,
+                    AtRate: 0,
+                };
+                let mut info = BATTERY_INFORMATION::default();
+                if DeviceIoControl(
+                    handle,
+                    IOCTL_BATTERY_QUERY_INFORMATION,
+                    Some(&query as *const BATTERY_QUERY_INFORMATION as *const c_void),
+                    size_of::<BATTERY_QUERY_INFORMATION>() as u32,
+                    Some(&mut info as *mut BATTERY_INFORMATION as *mut c_void),
+                    size_of::<BATTERY_INFORMATION>() as u32,
+                    Some(&mut bytes_ret),
+                    None,
+                )
+                .is_ok()
+                {
+                    if info.DesignedCapacity > 0
+                        && info.DesignedCapacity != BATTERY_UNKNOWN_CAPACITY
+                    {
+                        meta.design_capacity_mwh = Some(info.DesignedCapacity);
+                    }
+                    if info.FullChargedCapacity > 0
+                        && info.FullChargedCapacity != BATTERY_UNKNOWN_CAPACITY
+                    {
+                        meta.full_charge_capacity_mwh = Some(info.FullChargedCapacity);
+                    }
+                    if info.CycleCount > 0 {
+                        meta.cycle_count = Some(info.CycleCount);
+                    }
+                }
+            }
+
+            let _ = CloseHandle(handle);
+            if meta.design_capacity_mwh.is_some() {
+                break;
+            }
+        }
+
+        let _ = SetupDiDestroyDeviceInfoList(dev_info);
+    }
+    meta
+}
+
+impl BatteryProvider for WindowsBatteryProvider {
+    fn read_sample(&self, ts_unix: i64) -> CoreResult<BatterySample> {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        unsafe { GetSystemPowerStatus(&mut status) }?;
+
+        let mut state = SYSTEM_BATTERY_STATE::default();
+        let nt_status = unsafe {
+            CallNtPowerInformation(
+                SystemBatteryState,
+                None,
+                0,
+                Some(&mut state as *mut SYSTEM_BATTERY_STATE as *mut c_void),
+                size_of::<SYSTEM_BATTERY_STATE>() as u32,
+            )
+        };
+
+        let meta = query_battery_static_meta();
+
+        let on_ac = if nt_status.is_ok() {
+            state.AcOnLine.as_bool()
+        } else {
+            status.ACLineStatus == 1
+        };
+
+        let is_charging = if nt_status.is_ok() {
+            state.Charging.as_bool()
+        } else {
+            (status.BatteryFlag & 8) != 0
+        };
+
+        let percent = if status.BatteryLifePercent <= 100 {
+            status.BatteryLifePercent
+        } else if nt_status.is_ok() && state.MaxCapacity > 0 {
+            ((state.RemainingCapacity as f64 / state.MaxCapacity as f64) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8
+        } else {
+            return Err("battery percentage unavailable".into());
+        };
+
+        let full_charge_capacity_mwh = meta.full_charge_capacity_mwh.or_else(|| {
+            (nt_status.is_ok()
+                && state.MaxCapacity > 0
+                && state.MaxCapacity != BATTERY_UNKNOWN_CAPACITY)
+                .then_some(state.MaxCapacity)
+        });
+
+        let remaining_mwh = (nt_status.is_ok()
+            && state.RemainingCapacity != BATTERY_UNKNOWN_CAPACITY)
+            .then_some(state.RemainingCapacity);
+
+        let rate_mw = if nt_status.is_ok() && state.Rate != BATTERY_UNKNOWN_RATE {
+            Some(state.Rate as i32)
+        } else {
+            None
+        };
+
+        Ok(BatterySample {
+            ts_unix,
+            percent,
+            on_ac,
+            is_charging,
+            design_capacity_mwh: meta.design_capacity_mwh,
+            full_charge_capacity_mwh,
+            remaining_mwh,
+            rate_mw,
+            cycle_count: meta.cycle_count,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct WindowsToastNotifier;
+
+impl Notifier for WindowsToastNotifier {
+    fn notify(
+        &self,
+        _event: &AlertEvent,
+        title: &str,
+        body: &str,
+        _language: Language,
+    ) -> CoreResult<()> {
+        Toast::new(Toast::POWERSHELL_APP_ID)
+            .title(title)
+            .text1(body)
+            .sound(Some(Sound::Default))
+            .duration(Duration::Short)
+            .show()
+            .map_err(|e| format!("toast error: {e:?}"))?;
+        Ok(())
+    }
+}

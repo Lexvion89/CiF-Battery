@@ -42,14 +42,20 @@ fn main() {
 
     let mut runner = polling::PollRunner::new(store);
     let mut processes = platform::SysinfoProcessProvider::new();
-    let battery = platform::mock::MockBatteryProvider;
-    let notifier = platform::mock::LogNotifier;
+    let battery = platform::default_battery_provider();
+    let notifier = platform::default_notifier();
 
-    if let Some(sample) = runner.tick(unix_now(), &cfg, &battery, &mut processes, &notifier) {
+    if let Some(sample) = runner.tick(
+        unix_now(),
+        &cfg,
+        battery.as_ref(),
+        &mut processes,
+        notifier.as_ref(),
+    ) {
         tracing::info!(
             percent = sample.percent,
             on_ac = sample.on_ac,
-            "dry-run poll completed"
+            "poll completed"
         );
     }
 }
