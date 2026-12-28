@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags, Result};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result, Row};
 
 use crate::model::{BatterySample, ProcessLoad};
 
@@ -112,6 +112,21 @@ impl Store {
         tx.commit()
     }
 
+    pub fn query_latest_battery_sample(&self) -> Result<Option<BatterySample>> {
+        self.conn
+            .query_row(
+                "SELECT ts_unix, percent, on_ac, is_charging,
+                        design_capacity_mwh, full_charge_capacity_mwh,
+                        remaining_mwh, rate_mw, cycle_count
+                 FROM battery_samples
+                 ORDER BY ts_unix DESC, id DESC
+                 LIMIT 1",
+                [],
+                Self::row_to_battery_sample,
+            )
+            .optional()
+    }
+
     pub fn query_battery_since(&self, since_unix: i64) -> Result<Vec<BatterySample>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts_unix, percent, on_ac, is_charging,
@@ -121,20 +136,22 @@ impl Store {
              WHERE ts_unix >= ?1
              ORDER BY ts_unix ASC",
         )?;
-        let rows = stmt.query_map(params![since_unix], |row| {
-            Ok(BatterySample {
-                ts_unix: row.get(0)?,
-                percent: row.get(1)?,
-                on_ac: row.get::<_, i32>(2)? != 0,
-                is_charging: row.get::<_, i32>(3)? != 0,
-                design_capacity_mwh: row.get(4)?,
-                full_charge_capacity_mwh: row.get(5)?,
-                remaining_mwh: row.get(6)?,
-                rate_mw: row.get(7)?,
-                cycle_count: row.get(8)?,
-            })
-        })?;
+        let rows = stmt.query_map(params![since_unix], Self::row_to_battery_sample)?;
         rows.collect()
+    }
+
+    fn row_to_battery_sample(row: &Row<'_>) -> Result<BatterySample> {
+        Ok(BatterySample {
+            ts_unix: row.get(0)?,
+            percent: row.get(1)?,
+            on_ac: row.get::<_, i32>(2)? != 0,
+            is_charging: row.get::<_, i32>(3)? != 0,
+            design_capacity_mwh: row.get(4)?,
+            full_charge_capacity_mwh: row.get(5)?,
+            remaining_mwh: row.get(6)?,
+            rate_mw: row.get(7)?,
+            cycle_count: row.get(8)?,
+        })
     }
 
     pub fn query_latest_top_apps(&self, limit: usize) -> Result<Vec<ProcessLoad>> {
@@ -245,5 +262,17 @@ mod tests {
     fn latest_top_apps_returns_empty_when_no_snapshots_exist() {
         let store = Store::open_in_memory().unwrap();
         assert!(store.query_latest_top_apps(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn latest_battery_sample_returns_newest_or_none() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.query_latest_battery_sample().unwrap(), None);
+
+        store.insert_battery_sample(&sample(1_000, 40)).unwrap();
+        store.insert_battery_sample(&sample(2_000, 72)).unwrap();
+        let latest = store.query_latest_battery_sample().unwrap().unwrap();
+        assert_eq!(latest.ts_unix, 2_000);
+        assert_eq!(latest.percent, 72);
     }
 }

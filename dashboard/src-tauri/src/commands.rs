@@ -1,0 +1,191 @@
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cif_core::config;
+use cif_core::health::{estimate_eta_minutes, wear_level_pct};
+use cif_core::model::{AppConfig, BatterySample, ProcessLoad};
+use cif_core::storage::Store;
+use serde::Serialize;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BatteryStatusDto {
+    pub sample: BatterySample,
+    pub wear_level_pct: Option<f32>,
+    pub eta_minutes: Option<u32>,
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn latest_status_from_db(db_path: &Path) -> Result<Option<BatteryStatusDto>, String> {
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
+    let Some(sample) = store.query_latest_battery_sample().map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    Ok(Some(BatteryStatusDto {
+        wear_level_pct: wear_level_pct(sample.design_capacity_mwh, sample.full_charge_capacity_mwh),
+        eta_minutes: estimate_eta_minutes(&sample),
+        sample,
+    }))
+}
+
+pub fn battery_history_from_db(
+    db_path: &Path,
+    hours: u32,
+    now_unix: i64,
+) -> Result<Vec<BatterySample>, String> {
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
+    let since = now_unix.saturating_sub(i64::from(hours.max(1)) * 3600);
+    store.query_battery_since(since).map_err(|e| e.to_string())
+}
+
+pub fn top_apps_from_db(db_path: &Path, limit: usize) -> Result<Vec<ProcessLoad>, String> {
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
+    store
+        .query_latest_top_apps(limit.clamp(1, 50))
+        .map_err(|e| e.to_string())
+}
+
+pub fn save_config_to_path(cfg_path: &Path, cfg: &AppConfig) -> Result<(), String> {
+    config::save(cfg_path, cfg).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_latest_status() -> Result<Option<BatteryStatusDto>, String> {
+    latest_status_from_db(&config::db_path())
+}
+
+#[tauri::command]
+pub fn get_battery_history(hours: u32) -> Result<Vec<BatterySample>, String> {
+    battery_history_from_db(&config::db_path(), hours, unix_now())
+}
+
+#[tauri::command]
+pub fn get_top_apps(limit: Option<usize>) -> Result<Vec<ProcessLoad>, String> {
+    top_apps_from_db(&config::db_path(), limit.unwrap_or(10))
+}
+
+#[tauri::command]
+pub fn get_config() -> AppConfig {
+    config::load_or_default(&config::config_path())
+}
+
+#[tauri::command]
+pub fn save_config(cfg: AppConfig) -> Result<(), String> {
+    save_config_to_path(&config::config_path(), &cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cif_core::model::Language;
+
+    fn temp_path(name: &str, ext: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("cif_dash_{name}_{nanos}.{ext}"))
+    }
+
+    #[test]
+    fn missing_db_returns_empty_without_error() {
+        let missing = temp_path("missing", "db");
+        assert_eq!(latest_status_from_db(&missing).unwrap(), None);
+        assert!(battery_history_from_db(&missing, 24, 100_000).unwrap().is_empty());
+        assert!(top_apps_from_db(&missing, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reads_status_history_and_top_apps_read_only() {
+        let path = temp_path("populated", "db");
+        let mut store = Store::open(&path).unwrap();
+        let now = 200_000;
+        store
+            .insert_battery_sample(&BatterySample {
+                ts_unix: now - 40_000,
+                percent: 55,
+                on_ac: false,
+                is_charging: false,
+                design_capacity_mwh: Some(41_000),
+                full_charge_capacity_mwh: Some(36_900),
+                remaining_mwh: Some(20_295),
+                rate_mw: Some(-8_000),
+                cycle_count: None,
+            })
+            .unwrap();
+        store
+            .insert_battery_sample(&BatterySample {
+                ts_unix: now,
+                percent: 82,
+                on_ac: true,
+                is_charging: true,
+                design_capacity_mwh: Some(41_000),
+                full_charge_capacity_mwh: Some(36_900),
+                remaining_mwh: Some(30_258),
+                rate_mw: Some(18_000),
+                cycle_count: None,
+            })
+            .unwrap();
+        store
+            .insert_process_loads(&[ProcessLoad {
+                ts_unix: now,
+                pid: 100,
+                app_name: "code.exe".into(),
+                cpu_pct: 12.0,
+                memory_mb: 650.0,
+                disk_bytes_delta: 0,
+                load_score: 24.5,
+            }])
+            .unwrap();
+        drop(store);
+
+        let status = latest_status_from_db(&path).unwrap().unwrap();
+        assert_eq!(status.sample.percent, 82);
+        assert_eq!(status.wear_level_pct, Some(10.0));
+        assert!(status.eta_minutes.is_some());
+
+        let hist_1h = battery_history_from_db(&path, 1, now).unwrap();
+        assert_eq!(hist_1h.len(), 1);
+
+        let apps = top_apps_from_db(&path, 10).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].app_name, "code.exe");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn save_config_validates_and_persists() {
+        let path = temp_path("cfg", "toml");
+        let bad = AppConfig {
+            min_percent: 90,
+            max_percent: 20,
+            ..Default::default()
+        };
+        assert!(save_config_to_path(&path, &bad).is_err());
+
+        let ok = AppConfig {
+            min_percent: 25,
+            max_percent: 85,
+            poll_interval_secs: 60,
+            language: Language::En,
+        };
+        save_config_to_path(&path, &ok).unwrap();
+        assert_eq!(config::load_or_default(&path), ok);
+        let _ = std::fs::remove_file(&path);
+    }
+}
