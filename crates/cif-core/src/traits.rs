@@ -11,6 +11,11 @@ pub trait ProcessProvider {
 }
 
 pub trait Notifier {
-    fn notify(&self, event: &AlertEvent, title: &str, body: &str, language: Language)
-        -> CoreResult<()>;
+    fn notify(
+        &self,
+        event: &AlertEvent,
+        title: &str,
+        body: &str,
+        language: Language,
+    ) -> CoreResult<()>;
 }
