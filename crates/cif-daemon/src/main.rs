@@ -117,6 +117,10 @@ fn run_cli_loop(mut runner: polling::PollRunner, mut cfg: cif_core::model::AppCo
     let battery = platform::default_battery_provider();
     let notifier = platform::default_notifier();
 
+    if once {
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    }
+
     loop {
         if let Some(sample) = runner.tick(
             unix_now(),

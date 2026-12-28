@@ -60,7 +60,7 @@ export const MESSAGES: Record<Language, Messages> = {
     noDataTitle: "Belum ada data baterai",
     noDataDesc:
       "Jalankan cif-daemon terlebih dahulu agar sampel baterai dan aplikasi mulai tercatat.",
-    errorPrefix: "Gagal memuat data:",
+    errorPrefix: "Gagal:",
     loading: "Memuat data...",
     statusCharging: "Mengisi Daya",
     statusPluggedIn: "Terhubung AC",
@@ -111,7 +111,7 @@ export const MESSAGES: Record<Language, Messages> = {
     noDataTitle: "No battery data yet",
     noDataDesc:
       "Start cif-daemon first so battery samples and process rankings begin recording.",
-    errorPrefix: "Failed to load data:",
+    errorPrefix: "Error:",
     loading: "Loading data...",
     statusCharging: "Charging",
     statusPluggedIn: "Plugged In",

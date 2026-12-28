@@ -1,11 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type {
-  AppConfig,
-  BatterySample,
-  BatteryStatusDto,
-  DashboardSnapshotDto,
-  ProcessLoad,
-} from "./types";
+import type { AppConfig, DashboardSnapshotDto } from "./types";
 
 export const DEFAULT_CONFIG: AppConfig = {
   min_percent: 20,
@@ -25,21 +19,6 @@ export async function getDashboardSnapshot(
 ): Promise<DashboardSnapshotDto> {
   if (!isTauriRuntime()) return { status: null, history: [], top_apps: [] };
   return invoke<DashboardSnapshotDto>("get_dashboard_snapshot", { hours, limit });
-}
-
-export async function getLatestStatus(): Promise<BatteryStatusDto | null> {
-  if (!isTauriRuntime()) return null;
-  return invoke<BatteryStatusDto | null>("get_latest_status");
-}
-
-export async function getBatteryHistory(hours: number): Promise<BatterySample[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<BatterySample[]>("get_battery_history", { hours });
-}
-
-export async function getTopApps(limit = 10): Promise<ProcessLoad[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<ProcessLoad[]>("get_top_apps", { limit });
 }
 
 export async function getConfig(): Promise<AppConfig> {

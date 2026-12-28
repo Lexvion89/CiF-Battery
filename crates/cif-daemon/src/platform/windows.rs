@@ -202,7 +202,11 @@ impl BatteryProvider for WindowsBatteryProvider {
 
         let percent = if status.BatteryLifePercent <= 100 {
             status.BatteryLifePercent
-        } else if nt_status.is_ok() && state.MaxCapacity > 0 {
+        } else if nt_status.is_ok()
+            && state.MaxCapacity > 0
+            && state.MaxCapacity != BATTERY_UNKNOWN_CAPACITY
+            && state.RemainingCapacity != BATTERY_UNKNOWN_CAPACITY
+        {
             ((state.RemainingCapacity as f64 / state.MaxCapacity as f64) * 100.0)
                 .round()
                 .clamp(0.0, 100.0) as u8

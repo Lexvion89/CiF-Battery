@@ -111,6 +111,9 @@ impl Store {
     }
 
     pub fn insert_process_loads(&mut self, loads: &[ProcessLoad]) -> Result<()> {
+        if loads.is_empty() {
+            return Ok(());
+        }
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(

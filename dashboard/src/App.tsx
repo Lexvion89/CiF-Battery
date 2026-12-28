@@ -61,6 +61,7 @@ export default function App() {
   };
 
   const handleLanguageSwitch = async (next: Language) => {
+    if (next === cfg.language) return;
     const seq = ++langSeq.current;
     const prev = cfg;
     const updated = { ...cfg, language: next };

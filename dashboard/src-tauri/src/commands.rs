@@ -36,6 +36,22 @@ fn build_status_dto(sample: BatterySample) -> BatteryStatusDto {
     }
 }
 
+const MAX_CHART_POINTS: usize = 240;
+
+fn downsample_samples<T: Clone>(items: Vec<T>, max_points: usize) -> Vec<T> {
+    if max_points < 2 || items.len() <= max_points {
+        return items;
+    }
+    let step = (items.len() - 1) as f64 / (max_points - 1) as f64;
+    let mut out = Vec::with_capacity(max_points);
+    for i in 0..max_points - 1 {
+        let idx = (i as f64 * step).round() as usize;
+        out.push(items[idx].clone());
+    }
+    out.push(items[items.len() - 1].clone());
+    out
+}
+
 pub fn dashboard_snapshot_from_db(
     db_path: &Path,
     hours: u32,
@@ -55,9 +71,12 @@ pub fn dashboard_snapshot_from_db(
         .map_err(|e| e.to_string())?
         .map(build_status_dto);
     let since = now_unix.saturating_sub(i64::from(hours.max(1)) * 3600);
-    let history = store
-        .query_battery_since(since)
-        .map_err(|e| e.to_string())?;
+    let history = downsample_samples(
+        store
+            .query_battery_since(since)
+            .map_err(|e| e.to_string())?,
+        MAX_CHART_POINTS,
+    );
     let top_apps = store
         .query_latest_top_apps(limit.clamp(1, 50))
         .map_err(|e| e.to_string())?;
@@ -66,20 +85,6 @@ pub fn dashboard_snapshot_from_db(
         history,
         top_apps,
     })
-}
-
-pub fn latest_status_from_db(db_path: &Path) -> Result<Option<BatteryStatusDto>, String> {
-    if !db_path.exists() {
-        return Ok(None);
-    }
-    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
-    let Some(sample) = store
-        .query_latest_battery_sample()
-        .map_err(|e| e.to_string())?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(build_status_dto(sample)))
 }
 
 pub fn battery_history_from_db(
@@ -93,16 +98,6 @@ pub fn battery_history_from_db(
     let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
     let since = now_unix.saturating_sub(i64::from(hours.max(1)) * 3600);
     store.query_battery_since(since).map_err(|e| e.to_string())
-}
-
-pub fn top_apps_from_db(db_path: &Path, limit: usize) -> Result<Vec<ProcessLoad>, String> {
-    if !db_path.exists() {
-        return Ok(Vec::new());
-    }
-    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
-    store
-        .query_latest_top_apps(limit.clamp(1, 50))
-        .map_err(|e| e.to_string())
 }
 
 pub fn save_config_to_path(cfg_path: &Path, cfg: &AppConfig) -> Result<(), String> {
@@ -143,48 +138,37 @@ pub fn get_dashboard_snapshot(
 }
 
 #[tauri::command]
-pub fn get_latest_status() -> Result<Option<BatteryStatusDto>, String> {
-    latest_status_from_db(&config::db_path())
-}
-
-#[tauri::command]
-pub fn get_battery_history(hours: u32) -> Result<Vec<BatterySample>, String> {
-    battery_history_from_db(&config::db_path(), hours, unix_now())
-}
-
-#[tauri::command]
-pub fn get_top_apps(limit: Option<usize>) -> Result<Vec<ProcessLoad>, String> {
-    top_apps_from_db(&config::db_path(), limit.unwrap_or(10))
-}
-
-#[tauri::command]
 pub fn get_config() -> AppConfig {
     config::load_or_default(&config::config_path())
 }
 
 #[tauri::command]
 pub fn save_config(cfg: AppConfig) -> Result<(), String> {
+    config::validate(&cfg).map_err(|e| e.to_string())?;
     let cfg_path = config::config_path();
     #[cfg(windows)]
-    let prev = config::load_or_default(&cfg_path);
-    save_config_to_path(&cfg_path, &cfg)?;
-    #[cfg(windows)]
-    if cfg.auto_start != prev.auto_start {
-        let daemon_exe = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("cif-daemon.exe")))
-            .ok_or_else(|| {
-                let _ = save_config_to_path(&cfg_path, &prev);
-                "cannot locate cif-daemon.exe".to_string()
-            })?;
-        if cfg.auto_start && !daemon_exe.is_file() {
-            let _ = save_config_to_path(&cfg_path, &prev);
-            return Err(format!("missing {}", daemon_exe.display()));
+    let autostart_sync = {
+        let prev = config::load_or_default(&cfg_path);
+        if cfg.auto_start != prev.auto_start {
+            let daemon_exe = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("cif-daemon.exe")))
+                .ok_or_else(|| "cannot locate cif-daemon.exe".to_string())?;
+            if cfg.auto_start && !daemon_exe.is_file() {
+                return Err(format!("missing {}", daemon_exe.display()));
+            }
+            config::sync_autostart(cfg.auto_start, &daemon_exe).map_err(|e| e.to_string())?;
+            Some((prev.auto_start, daemon_exe))
+        } else {
+            None
         }
-        if let Err(err) = config::sync_autostart(cfg.auto_start, &daemon_exe) {
-            let _ = save_config_to_path(&cfg_path, &prev);
-            return Err(err.to_string());
+    };
+    if let Err(err) = save_config_to_path(&cfg_path, &cfg) {
+        #[cfg(windows)]
+        if let Some((prev_autostart, daemon_exe)) = autostart_sync {
+            let _ = config::sync_autostart(prev_autostart, &daemon_exe);
         }
+        return Err(err);
     }
     Ok(())
 }
@@ -215,11 +199,9 @@ mod tests {
     #[test]
     fn missing_db_returns_empty_without_error() {
         let missing = temp_path("missing", "db");
-        assert_eq!(latest_status_from_db(&missing).unwrap(), None);
         assert!(battery_history_from_db(&missing, 24, 100_000)
             .unwrap()
             .is_empty());
-        assert!(top_apps_from_db(&missing, 10).unwrap().is_empty());
         let snap = dashboard_snapshot_from_db(&missing, 24, 10, 100_000).unwrap();
         assert_eq!(snap.status, None);
         assert!(snap.history.is_empty());
@@ -227,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_status_history_and_top_apps_read_only() {
+    fn reads_snapshot_and_exports_csv_read_only() {
         let path = temp_path("populated", "db");
         let csv_path = temp_path("export", "csv");
         let mut store = Store::open(&path).unwrap();
@@ -271,22 +253,14 @@ mod tests {
             .unwrap();
         drop(store);
 
-        let status = latest_status_from_db(&path).unwrap().unwrap();
+        let snap = dashboard_snapshot_from_db(&path, 1, 10, now).unwrap();
+        let status = snap.status.unwrap();
         assert_eq!(status.sample.percent, 82);
         assert_eq!(status.wear_level_pct, Some(10.0));
         assert!(status.eta_minutes.is_some());
-
-        let hist_1h = battery_history_from_db(&path, 1, now).unwrap();
-        assert_eq!(hist_1h.len(), 1);
-
-        let apps = top_apps_from_db(&path, 10).unwrap();
-        assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].app_name, "code.exe");
-
-        let snap = dashboard_snapshot_from_db(&path, 1, 10, now).unwrap();
-        assert_eq!(snap.status, Some(status));
-        assert_eq!(snap.history, hist_1h);
-        assert_eq!(snap.top_apps, apps);
+        assert_eq!(snap.history.len(), 1);
+        assert_eq!(snap.top_apps.len(), 1);
+        assert_eq!(snap.top_apps[0].app_name, "code.exe");
 
         assert!(csv_output_path(24).ends_with("cif-battery-report-24h.csv"));
         assert!(csv_output_path(168).ends_with("cif-battery-report-168h.csv"));
@@ -299,6 +273,19 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&csv_path);
+    }
+
+    #[test]
+    fn downsamples_long_history_preserving_endpoints() {
+        let data: Vec<usize> = (0..1000).collect();
+        let out = downsample_samples(data, MAX_CHART_POINTS);
+        assert_eq!(out.len(), MAX_CHART_POINTS);
+        assert_eq!(out.first(), Some(&0));
+        assert_eq!(out.last(), Some(&999));
+        assert_eq!(
+            downsample_samples(vec![1, 2, 3], MAX_CHART_POINTS),
+            vec![1, 2, 3]
+        );
     }
 
     #[test]
