@@ -1,8 +1,29 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
 use crate::model::AppConfig;
+
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(dir).join("CiFBattery");
+    }
+    if let Some(dir) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(dir).join("CiFBattery");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".local/share/CiFBattery");
+    }
+    PathBuf::from(".cif-battery")
+}
+
+pub fn config_path() -> PathBuf {
+    data_dir().join("config.toml")
+}
+
+pub fn db_path() -> PathBuf {
+    data_dir().join("data.db")
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
