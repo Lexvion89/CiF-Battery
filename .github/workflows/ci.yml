@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --workspace
+
+  check-dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Type check & build
+        run: npm run build
+
+      - name: Security audit (runtime deps)
+        run: npm audit --omit=dev --audit-level=high
+
+  build-windows:
+    needs: [check-core, check-dashboard]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dashboard/src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Clippy (Windows)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace (Windows)
+        run: cargo test --workspace
+
+      - name: Test dashboard Rust commands (Windows)
+        run: cargo test --manifest-path dashboard/src-tauri/Cargo.toml
+
+      - name: Build cif-daemon.exe
+        run: cargo build --release -p cif-daemon
+
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci
+
+      - name: Build cif-dashboard.exe
+        working-directory: dashboard
+        run: npx tauri build --no-bundle
+
+      - name: Package portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item target/release/cif-daemon.exe dist-windows/
+          Copy-Item dashboard/src-tauri/target/release/cif-dashboard.exe dist-windows/
+          Copy-Item README.md dist-windows/
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cif-battery-windows-x64
+          path: dist-windows/
+          retention-days: 30
