@@ -1,0 +1,7 @@
+/target
+/dashboard/node_modules
+/dashboard/dist
+/dashboard/src-tauri/target
+*.db
+*.db-wal
+*.db-shm
