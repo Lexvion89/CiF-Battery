@@ -1,5 +1,12 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod platform;
 mod polling;
+#[cfg(windows)]
+mod tray;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,7 +32,7 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     Some(guard)
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -40,22 +47,42 @@ fn main() {
         return;
     };
 
-    let mut runner = polling::PollRunner::new(store);
+    let runner = polling::PollRunner::new(store);
+    let once = std::env::args().any(|arg| arg == "--once");
+
+    #[cfg(windows)]
+    if !once {
+        tray::run_tray_loop(runner, cfg);
+        return;
+    }
+
+    run_cli_loop(runner, cfg, once);
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn run_cli_loop(mut runner: polling::PollRunner, mut cfg: cif_core::model::AppConfig, once: bool) {
     let mut processes = platform::SysinfoProcessProvider::new();
     let battery = platform::default_battery_provider();
     let notifier = platform::default_notifier();
 
-    if let Some(sample) = runner.tick(
-        unix_now(),
-        &cfg,
-        battery.as_ref(),
-        &mut processes,
-        notifier.as_ref(),
-    ) {
-        tracing::info!(
-            percent = sample.percent,
-            on_ac = sample.on_ac,
-            "poll completed"
-        );
+    loop {
+        if let Some(sample) = runner.tick(
+            unix_now(),
+            &cfg,
+            battery.as_ref(),
+            &mut processes,
+            notifier.as_ref(),
+        ) {
+            tracing::info!(
+                percent = sample.percent,
+                on_ac = sample.on_ac,
+                "poll completed"
+            );
+        }
+        if once {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(cfg.poll_interval_secs));
+        cfg = config::load_or_default(&config::config_path());
     }
 }
