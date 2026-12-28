@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CONFIG,
   getBatteryHistory,
@@ -22,41 +22,55 @@ export default function App() {
   const [hours, setHours] = useState<24 | 168>(24);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const lang = cfg.language;
   const m = MESSAGES[lang];
 
-  const loadData = useCallback(async (rangeHours: 24 | 168) => {
+  const loadData = useCallback(async (rangeHours: 24 | 168, includeConfig = false) => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
-      const [loadedCfg, latest, hist, top] = await Promise.all([
-        getConfig(),
+      const [latest, hist, top, loadedCfg] = await Promise.all([
         getLatestStatus(),
         getBatteryHistory(rangeHours),
         getTopApps(10),
+        includeConfig ? getConfig() : Promise.resolve(null),
       ]);
-      setCfg(loadedCfg);
+      if (seq !== requestSeq.current) return;
+      if (loadedCfg) setCfg(loadedCfg);
       setStatus(latest);
       setHistory(hist);
       setApps(top);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setError(String(err));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadData(hours);
-  }, [hours, loadData]);
+    void loadData(hours, true);
+    // Load config only once on mount so range changes do not wipe unsaved SettingsPanel drafts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleRangeChange = (nextHours: 24 | 168) => {
+    setHours(nextHours);
+    void loadData(nextHours, false);
+  };
 
   const handleLanguageSwitch = async (next: Language) => {
+    const prev = cfg;
     const updated = { ...cfg, language: next };
     setCfg(updated);
+    setError(null);
     try {
       await saveConfig(updated);
     } catch (err) {
+      setCfg(prev);
       setError(String(err));
     }
   };
@@ -93,7 +107,7 @@ export default function App() {
           <button
             type="button"
             className="btn"
-            onClick={() => void loadData(hours)}
+            onClick={() => void loadData(hours, true)}
             disabled={loading}
           >
             {m.refresh}
@@ -117,7 +131,7 @@ export default function App() {
           <HistoryChart
             samples={history}
             hours={hours}
-            onChangeHours={setHours}
+            onChangeHours={handleRangeChange}
             cfg={cfg}
             lang={lang}
           />

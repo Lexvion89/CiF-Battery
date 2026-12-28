@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AppConfig, BatterySample, Language } from "../types";
 import { MESSAGES } from "../i18n/messages";
-import { formatTimestamp } from "../utils/format";
+import { downsampleSamples, formatTimestamp } from "../utils/format";
 
 interface Props {
   samples: BatterySample[];
@@ -15,9 +15,14 @@ const WIDTH = 640;
 const HEIGHT = 210;
 const PAD = { top: 14, right: 16, bottom: 26, left: 38 };
 
-export function HistoryChart({ samples, hours, onChangeHours, cfg, lang }: Props) {
+export function HistoryChart({ samples: rawSamples, hours, onChangeHours, cfg, lang }: Props) {
   const m = MESSAGES[lang];
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const samples = useMemo(() => downsampleSamples(rawSamples, 240), [rawSamples]);
+
+  useEffect(() => {
+    setHoveredIdx(null);
+  }, [samples]);
 
   const innerW = WIDTH - PAD.left - PAD.right;
   const innerH = HEIGHT - PAD.top - PAD.bottom;

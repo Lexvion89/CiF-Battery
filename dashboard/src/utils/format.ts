@@ -72,3 +72,15 @@ export function validateConfig(cfg: AppConfig, lang: Language): string | null {
   }
   return null;
 }
+
+/** Keeps first, evenly spaced, and last samples so long histories stay light in WebView2. */
+export function downsampleSamples<T>(items: T[], maxPoints = 240): T[] {
+  if (maxPoints < 2 || items.length <= maxPoints) return items;
+  const step = (items.length - 1) / (maxPoints - 1);
+  const out: T[] = [];
+  for (let i = 0; i < maxPoints - 1; i++) {
+    out.push(items[Math.round(i * step)]);
+  }
+  out.push(items[items.length - 1]);
+  return out;
+}

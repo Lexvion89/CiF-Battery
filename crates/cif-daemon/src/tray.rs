@@ -255,6 +255,7 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                 runner.alert_sm.snooze_until(unix_now() + 3600);
                 tracing::info!("alerts snoozed for 1 hour");
             } else if event.id == handles.lang_id {
+                cfg = config::load_or_default(&config::config_path());
                 cfg.language = match cfg.language {
                     Language::Id => Language::En,
                     Language::En => Language::Id,

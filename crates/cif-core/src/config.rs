@@ -70,9 +70,16 @@ pub fn save(path: &Path, cfg: &AppConfig) -> Result<(), ConfigError> {
     validate(cfg)?;
     let encoded = toml::to_string_pretty(cfg).map_err(|e| ConfigError::Serialize(e.to_string()))?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io(e.to_string()))?;
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io(e.to_string()))?;
+        }
     }
-    std::fs::write(path, encoded).map_err(|e| ConfigError::Io(e.to_string()))?;
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, encoded).map_err(|e| ConfigError::Io(e.to_string()))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(ConfigError::Io(err.to_string()));
+    }
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 /dashboard/node_modules
 /dashboard/dist
 /dashboard/src-tauri/target
+/dashboard/src-tauri/gen
 *.db
 *.db-wal
 *.db-shm

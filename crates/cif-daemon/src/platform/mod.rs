@@ -3,6 +3,8 @@ pub mod mock;
 #[cfg(windows)]
 pub mod windows;
 
+use std::time::Instant;
+
 use cif_core::model::ProcessMetric;
 use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -31,6 +33,8 @@ pub fn default_notifier() -> Box<dyn Notifier> {
 
 pub struct SysinfoProcessProvider {
     system: System,
+    primed_at: Instant,
+    ready: bool,
 }
 
 impl Default for SysinfoProcessProvider {
@@ -51,12 +55,20 @@ impl SysinfoProcessProvider {
                 .with_memory()
                 .with_disk_usage(),
         );
-        Self { system }
+        Self {
+            system,
+            primed_at: Instant::now(),
+            ready: false,
+        }
     }
 }
 
 impl cif_core::traits::ProcessProvider for SysinfoProcessProvider {
     fn snapshot(&mut self) -> CoreResult<Vec<ProcessMetric>> {
+        if !self.ready && self.primed_at.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            return Ok(Vec::new());
+        }
+        self.ready = true;
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,

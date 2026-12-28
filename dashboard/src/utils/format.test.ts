@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  downsampleSamples,
   formatBytes,
   formatEta,
   formatPercent,
@@ -31,6 +32,17 @@ describe("format helpers", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(2048)).toBe("2.0 KB");
     expect(formatBytes(3 * 1024 * 1024)).toBe("3.0 MB");
+  });
+});
+
+describe("downsampleSamples", () => {
+  it("caps long arrays while preserving first and last elements", () => {
+    const data = Array.from({ length: 1000 }, (_, i) => i);
+    const out = downsampleSamples(data, 200);
+    expect(out.length).toBe(200);
+    expect(out[0]).toBe(0);
+    expect(out[out.length - 1]).toBe(999);
+    expect(downsampleSamples([1, 2, 3], 10)).toEqual([1, 2, 3]);
   });
 });
 

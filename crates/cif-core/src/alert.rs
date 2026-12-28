@@ -41,26 +41,24 @@ impl AlertStateMachine {
         ts_unix: i64,
         cfg: &AppConfig,
     ) -> Option<AlertEvent> {
-        if self.snooze_until_unix.is_some_and(|until| ts_unix < until) {
-            return None;
-        }
+        let snoozed = self.snooze_until_unix.is_some_and(|until| ts_unix < until);
         if on_ac {
             self.low_notified = false;
-            if percent >= cfg.max_percent && !self.high_notified {
-                self.high_notified = true;
-                return Some(AlertEvent::High { percent });
-            }
             if percent.saturating_add(self.hysteresis_pct) <= cfg.max_percent {
                 self.high_notified = false;
             }
+            if percent >= cfg.max_percent && !self.high_notified && !snoozed {
+                self.high_notified = true;
+                return Some(AlertEvent::High { percent });
+            }
         } else {
             self.high_notified = false;
-            if percent <= cfg.min_percent && !self.low_notified {
-                self.low_notified = true;
-                return Some(AlertEvent::Low { percent });
-            }
             if percent >= cfg.min_percent.saturating_add(self.hysteresis_pct) {
                 self.low_notified = false;
+            }
+            if percent <= cfg.min_percent && !self.low_notified && !snoozed {
+                self.low_notified = true;
+                return Some(AlertEvent::Low { percent });
             }
         }
         None
@@ -146,6 +144,25 @@ mod tests {
         assert_eq!(
             sm.evaluate(95, true, 1000, &cfg),
             Some(AlertEvent::High { percent: 95 })
+        );
+    }
+
+    #[test]
+    fn snooze_resets_latch_when_unplugged_before_expiry() {
+        let mut sm = AlertStateMachine::default();
+        let cfg = AppConfig::default();
+
+        assert_eq!(
+            sm.evaluate(90, true, 100, &cfg),
+            Some(AlertEvent::High { percent: 90 })
+        );
+        sm.snooze_until(1000);
+        // Unplug and plug back in while snoozed: latch resets so post-snooze 90% alerts once.
+        assert_eq!(sm.evaluate(60, false, 300, &cfg), None);
+        assert_eq!(sm.evaluate(90, true, 800, &cfg), None);
+        assert_eq!(
+            sm.evaluate(90, true, 1000, &cfg),
+            Some(AlertEvent::High { percent: 90 })
         );
     }
 

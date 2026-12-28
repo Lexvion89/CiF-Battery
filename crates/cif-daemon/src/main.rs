@@ -20,7 +20,12 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     if std::fs::create_dir_all(&log_dir).is_err() {
         return None;
     }
-    let file_appender = rolling::daily(log_dir, "cif-daemon.log");
+    let file_appender = rolling::RollingFileAppender::builder()
+        .rotation(rolling::Rotation::DAILY)
+        .max_log_files(7)
+        .filename_prefix("cif-daemon.log")
+        .build(log_dir)
+        .ok()?;
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -32,6 +37,34 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     Some(guard)
 }
 
+#[cfg(windows)]
+struct SingleInstanceGuard(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    unsafe {
+        let handle = CreateMutexW(None, false, w!("Local\\CiFBatteryDaemon")).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            return None;
+        }
+        Some(SingleInstanceGuard(handle))
+    }
+}
+
 pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -41,6 +74,21 @@ pub(crate) fn unix_now() -> i64 {
 
 fn main() {
     let _log_guard = init_logging();
+    let once = std::env::args().any(|arg| arg == "--once");
+
+    #[cfg(windows)]
+    let _instance_guard = if !once {
+        match acquire_single_instance() {
+            Some(guard) => Some(guard),
+            None => {
+                tracing::info!("cif-daemon is already running; exiting duplicate instance");
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
     let cfg = config::load_or_default(&config::config_path());
     let Ok(store) = Store::open(&config::db_path()) else {
         tracing::error!("failed to open sqlite database");
@@ -48,7 +96,6 @@ fn main() {
     };
 
     let runner = polling::PollRunner::new(store);
-    let once = std::env::args().any(|arg| arg == "--once");
 
     #[cfg(windows)]
     if !once {

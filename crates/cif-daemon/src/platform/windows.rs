@@ -69,13 +69,14 @@ fn query_battery_static_meta() -> StaticBatteryMeta {
                 Some(&mut required_size),
                 None,
             );
-            if required_size == 0 {
+            let min_size = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+            if (required_size as usize) < min_size {
                 continue;
             }
 
-            let mut buf = vec![0u8; required_size as usize];
+            let mut buf = vec![0u32; (required_size as usize).div_ceil(size_of::<u32>())];
             let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
-            (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+            (*detail).cbSize = min_size as u32;
 
             if SetupDiGetDeviceInterfaceDetailW(
                 dev_info,

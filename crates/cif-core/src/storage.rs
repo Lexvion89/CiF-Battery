@@ -53,10 +53,18 @@ impl Store {
     }
 
     pub fn open_read_only(path: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        // WAL databases without an existing -shm file can fail to init on a pure read-only handle.
+        let conn = match Connection::open_with_flags(path, ro_flags).and_then(|c| {
+            c.execute_batch("SELECT 1 FROM sqlite_master LIMIT 1;")
+                .map(|_| c)
+        }) {
+            Ok(c) => c,
+            Err(_) => Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?,
+        };
         conn.busy_timeout(Duration::from_secs(3))?;
         Ok(Self { conn })
     }
@@ -274,5 +282,27 @@ mod tests {
         let latest = store.query_latest_battery_sample().unwrap().unwrap();
         assert_eq!(latest.ts_unix, 2_000);
         assert_eq!(latest.percent, 72);
+    }
+
+    #[test]
+    fn open_read_only_reads_closed_wal_database() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("cif_wal_ro_{nanos}.db"));
+        {
+            let store = Store::open(&path).unwrap();
+            store.insert_battery_sample(&sample(1_000, 88)).unwrap();
+        }
+        let ro = Store::open_read_only(&path).unwrap();
+        assert_eq!(
+            ro.query_latest_battery_sample().unwrap().unwrap().percent,
+            88
+        );
+        drop(ro);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

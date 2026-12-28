@@ -11,26 +11,38 @@ interface Props {
 
 export function SettingsPanel({ cfg, lang, onSave }: Props) {
   const m = MESSAGES[lang];
-  const [draft, setDraft] = useState<AppConfig>(cfg);
+  const [minText, setMinText] = useState(String(cfg.min_percent));
+  const [maxText, setMaxText] = useState(String(cfg.max_percent));
+  const [intervalText, setIntervalText] = useState(String(cfg.poll_interval_secs));
+  const [language, setLanguage] = useState<Language>(cfg.language);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
-    setDraft(cfg);
+    setMinText(String(cfg.min_percent));
+    setMaxText(String(cfg.max_percent));
+    setIntervalText(String(cfg.poll_interval_secs));
+    setLanguage(cfg.language);
   }, [cfg]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const err = validateConfig(draft, lang);
+    const next: AppConfig = {
+      min_percent: Number.parseInt(minText, 10),
+      max_percent: Number.parseInt(maxText, 10),
+      poll_interval_secs: Number.parseInt(intervalText, 10),
+      language,
+    };
+    const err = validateConfig(next, lang);
     if (err) {
       setFeedback({ kind: "err", text: err });
       return;
     }
     setSaving(true);
     try {
-      await onSave(draft);
-      setFeedback({ kind: "ok", text: MESSAGES[draft.language].savedMsg });
+      await onSave(next);
+      setFeedback({ kind: "ok", text: MESSAGES[next.language].savedMsg });
     } catch (saveErr) {
       setFeedback({ kind: "err", text: String(saveErr) });
     } finally {
@@ -49,10 +61,8 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
               type="number"
               min={5}
               max={99}
-              value={draft.min_percent}
-              onChange={(e) =>
-                setDraft({ ...draft, min_percent: Number.parseInt(e.target.value, 10) || 0 })
-              }
+              value={minText}
+              onChange={(e) => setMinText(e.target.value)}
             />
           </label>
           <label className="field">
@@ -61,10 +71,8 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
               type="number"
               min={6}
               max={100}
-              value={draft.max_percent}
-              onChange={(e) =>
-                setDraft({ ...draft, max_percent: Number.parseInt(e.target.value, 10) || 0 })
-              }
+              value={maxText}
+              onChange={(e) => setMaxText(e.target.value)}
             />
           </label>
           <label className="field">
@@ -72,17 +80,15 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
             <input
               type="number"
               min={10}
-              value={draft.poll_interval_secs}
-              onChange={(e) =>
-                setDraft({ ...draft, poll_interval_secs: Number.parseInt(e.target.value, 10) || 0 })
-              }
+              value={intervalText}
+              onChange={(e) => setIntervalText(e.target.value)}
             />
           </label>
           <label className="field">
             <span>{m.labelLanguage}</span>
             <select
-              value={draft.language}
-              onChange={(e) => setDraft({ ...draft, language: e.target.value as Language })}
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as Language)}
             >
               <option value="id">Bahasa Indonesia</option>
               <option value="en">English</option>
