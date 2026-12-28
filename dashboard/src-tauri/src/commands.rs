@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cif_core::config;
 use cif_core::health::{estimate_eta_minutes, wear_level_pct};
 use cif_core::model::{AppConfig, BatterySample, ProcessLoad};
-use cif_core::storage::Store;
+use cif_core::storage::{format_battery_csv, Store};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -63,6 +63,31 @@ pub fn save_config_to_path(cfg_path: &Path, cfg: &AppConfig) -> Result<(), Strin
     config::save(cfg_path, cfg).map_err(|e| e.to_string())
 }
 
+fn csv_output_path() -> std::path::PathBuf {
+    let dir = std::env::var_os("USERPROFILE")
+        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(config::data_dir);
+    dir.join("cif-battery-report.csv")
+}
+
+pub fn export_battery_csv_to_path(
+    db_path: &Path,
+    out_path: &Path,
+    hours: u32,
+    now_unix: i64,
+) -> Result<String, String> {
+    let samples = battery_history_from_db(db_path, hours, now_unix)?;
+    let csv = format_battery_csv(&samples);
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(out_path, csv).map_err(|e| e.to_string())?;
+    Ok(out_path.display().to_string())
+}
+
 #[tauri::command]
 pub fn get_latest_status() -> Result<Option<BatteryStatusDto>, String> {
     latest_status_from_db(&config::db_path())
@@ -86,6 +111,11 @@ pub fn get_config() -> AppConfig {
 #[tauri::command]
 pub fn save_config(cfg: AppConfig) -> Result<(), String> {
     save_config_to_path(&config::config_path(), &cfg)
+}
+
+#[tauri::command]
+pub fn export_battery_csv(hours: u32) -> Result<String, String> {
+    export_battery_csv_to_path(&config::db_path(), &csv_output_path(), hours, unix_now())
 }
 
 #[cfg(test)]
@@ -112,6 +142,7 @@ mod tests {
     #[test]
     fn reads_status_history_and_top_apps_read_only() {
         let path = temp_path("populated", "db");
+        let csv_path = temp_path("export", "csv");
         let mut store = Store::open(&path).unwrap();
         let now = 200_000;
         store
@@ -165,7 +196,14 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].app_name, "code.exe");
 
+        let saved_csv = export_battery_csv_to_path(&path, &csv_path, 24, now).unwrap();
+        assert_eq!(saved_csv, csv_path.display().to_string());
+        let csv_content = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv_content.starts_with("ts_unix,percent,"));
+        assert_eq!(csv_content.lines().count(), 3);
+
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&csv_path);
     }
 
     #[test]
@@ -183,6 +221,7 @@ mod tests {
             max_percent: 85,
             poll_interval_secs: 60,
             language: Language::En,
+            auto_start: true,
         };
         save_config_to_path(&path, &ok).unwrap();
         assert_eq!(config::load_or_default(&path), ok);

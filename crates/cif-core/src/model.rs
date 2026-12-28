@@ -14,6 +14,8 @@ pub struct AppConfig {
     pub max_percent: u8,
     pub poll_interval_secs: u64,
     pub language: Language,
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 impl Default for AppConfig {
@@ -23,6 +25,7 @@ impl Default for AppConfig {
             max_percent: 90,
             poll_interval_secs: 60,
             language: Language::Id,
+            auto_start: false,
         }
     }
 }

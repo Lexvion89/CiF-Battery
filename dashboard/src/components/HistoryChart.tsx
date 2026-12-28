@@ -7,6 +7,7 @@ interface Props {
   samples: BatterySample[];
   hours: 24 | 168;
   onChangeHours: (hours: 24 | 168) => void;
+  onExportCsv: () => Promise<string | null>;
   cfg: AppConfig;
   lang: Language;
 }
@@ -15,14 +16,36 @@ const WIDTH = 640;
 const HEIGHT = 210;
 const PAD = { top: 14, right: 16, bottom: 26, left: 38 };
 
-export function HistoryChart({ samples: rawSamples, hours, onChangeHours, cfg, lang }: Props) {
+export function HistoryChart({
+  samples: rawSamples,
+  hours,
+  onChangeHours,
+  onExportCsv,
+  cfg,
+  lang,
+}: Props) {
   const m = MESSAGES[lang];
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const samples = useMemo(() => downsampleSamples(rawSamples, 240), [rawSamples]);
 
   useEffect(() => {
     setHoveredIdx(null);
   }, [samples]);
+
+  const handleExport = async () => {
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const savedPath = await onExportCsv();
+      if (savedPath) setExportNote(`${m.exportSaved} ${savedPath}`);
+    } catch (err) {
+      setExportNote(`${m.errorPrefix} ${String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const innerW = WIDTH - PAD.left - PAD.right;
   const innerH = HEIGHT - PAD.top - PAD.bottom;
@@ -46,23 +69,35 @@ export function HistoryChart({ samples: rawSamples, hours, onChangeHours, cfg, l
     <section className="card">
       <div className="section-header">
         <h2>{m.historyTitle}</h2>
-        <div className="segmented">
+        <div className="topbar-actions">
+          <div className="segmented">
+            <button
+              type="button"
+              className={hours === 24 ? "seg-btn active" : "seg-btn"}
+              onClick={() => onChangeHours(24)}
+            >
+              {m.range24h}
+            </button>
+            <button
+              type="button"
+              className={hours === 168 ? "seg-btn active" : "seg-btn"}
+              onClick={() => onChangeHours(168)}
+            >
+              {m.range7d}
+            </button>
+          </div>
           <button
             type="button"
-            className={hours === 24 ? "seg-btn active" : "seg-btn"}
-            onClick={() => onChangeHours(24)}
+            className="btn btn-sm"
+            disabled={exporting || rawSamples.length === 0}
+            onClick={() => void handleExport()}
           >
-            {m.range24h}
-          </button>
-          <button
-            type="button"
-            className={hours === 168 ? "seg-btn active" : "seg-btn"}
-            onClick={() => onChangeHours(168)}
-          >
-            {m.range7d}
+            {m.exportCsv}
           </button>
         </div>
       </div>
+
+      {exportNote && <p className="save-ok small export-note">{exportNote}</p>}
 
       {samples.length < 2 ? (
         <p className="muted empty-inline">{m.historyEmpty}</p>

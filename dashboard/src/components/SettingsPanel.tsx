@@ -15,6 +15,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
   const [maxText, setMaxText] = useState(String(cfg.max_percent));
   const [intervalText, setIntervalText] = useState(String(cfg.poll_interval_secs));
   const [language, setLanguage] = useState<Language>(cfg.language);
+  const [autoStart, setAutoStart] = useState(cfg.auto_start);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -23,6 +24,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
     setMaxText(String(cfg.max_percent));
     setIntervalText(String(cfg.poll_interval_secs));
     setLanguage(cfg.language);
+    setAutoStart(cfg.auto_start);
   }, [cfg]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -33,6 +35,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
       max_percent: Number.parseInt(maxText, 10),
       poll_interval_secs: Number.parseInt(intervalText, 10),
       language,
+      auto_start: autoStart,
     };
     const err = validateConfig(next, lang);
     if (err) {
@@ -95,6 +98,14 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
             </select>
           </label>
         </div>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={autoStart}
+            onChange={(e) => setAutoStart(e.target.checked)}
+          />
+          <span>{m.labelAutoStart}</span>
+        </label>
         <div className="settings-footer">
           <button type="submit" className="btn btn-primary" disabled={saving}>
             {saving ? m.saving : m.saveSettings}

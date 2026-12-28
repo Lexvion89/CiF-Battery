@@ -466,3 +466,26 @@ body {
   color: var(--danger);
   font-size: 12px;
 }
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.export-note {
+  margin: 0 0 8px;
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  accent-color: var(--accent);
+}

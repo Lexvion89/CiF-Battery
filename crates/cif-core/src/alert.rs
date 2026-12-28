@@ -34,6 +34,10 @@ impl AlertStateMachine {
         self.snooze_until_unix = None;
     }
 
+    pub fn is_snoozed(&self, ts_unix: i64) -> bool {
+        self.snooze_until_unix.is_some_and(|until| ts_unix < until)
+    }
+
     pub fn evaluate(
         &mut self,
         percent: u8,
@@ -41,7 +45,7 @@ impl AlertStateMachine {
         ts_unix: i64,
         cfg: &AppConfig,
     ) -> Option<AlertEvent> {
-        let snoozed = self.snooze_until_unix.is_some_and(|until| ts_unix < until);
+        let snoozed = self.is_snoozed(ts_unix);
         if on_ac {
             self.low_notified = false;
             if percent.saturating_add(self.hysteresis_pct) <= cfg.max_percent {
@@ -139,12 +143,17 @@ mod tests {
         let mut sm = AlertStateMachine::default();
         let cfg = AppConfig::default();
 
+        assert!(!sm.is_snoozed(999));
         sm.snooze_until(1000);
+        assert!(sm.is_snoozed(999));
+        assert!(!sm.is_snoozed(1000));
         assert_eq!(sm.evaluate(95, true, 999, &cfg), None);
         assert_eq!(
             sm.evaluate(95, true, 1000, &cfg),
             Some(AlertEvent::High { percent: 95 })
         );
+        sm.clear_snooze();
+        assert!(!sm.is_snoozed(0));
     }
 
     #[test]

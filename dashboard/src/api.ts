@@ -6,6 +6,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   max_percent: 90,
   poll_interval_secs: 60,
   language: "id",
+  auto_start: false,
 };
 
 function isTauriRuntime(): boolean {
@@ -35,4 +36,9 @@ export async function getConfig(): Promise<AppConfig> {
 export async function saveConfig(cfg: AppConfig): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("save_config", { cfg });
+}
+
+export async function exportBatteryCsv(hours: number): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string>("export_battery_csv", { hours });
 }

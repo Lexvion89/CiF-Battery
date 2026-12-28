@@ -44,6 +44,9 @@ export interface Messages {
   errOutOfBounds: string;
   errMinMax: string;
   errInterval: string;
+  exportCsv: string;
+  exportSaved: string;
+  labelAutoStart: string;
   minutesShort: string;
   hoursShort: string;
 }
@@ -94,6 +97,9 @@ export const MESSAGES: Record<Language, Messages> = {
     errOutOfBounds: "Ambang harus di antara 5% dan 100%.",
     errMinMax: "Batas minimum harus lebih kecil dari batas maksimum.",
     errInterval: "Interval polling minimal 10 detik.",
+    exportCsv: "Ekspor CSV",
+    exportSaved: "CSV disimpan ke:",
+    labelAutoStart: "Jalankan otomatis saat Windows startup",
     minutesShort: "mnt",
     hoursShort: "jam",
   },
@@ -142,6 +148,9 @@ export const MESSAGES: Record<Language, Messages> = {
     errOutOfBounds: "Thresholds must be between 5% and 100%.",
     errMinMax: "Minimum threshold must be lower than maximum.",
     errInterval: "Polling interval must be at least 10 seconds.",
+    exportCsv: "Export CSV",
+    exportSaved: "CSV saved to:",
+    labelAutoStart: "Start automatically with Windows",
     minutesShort: "min",
     hoursShort: "h",
   },

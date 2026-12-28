@@ -50,25 +50,49 @@ describe("validateConfig", () => {
   it("matches cif-core validation rules", () => {
     expect(
       validateConfig(
-        { min_percent: 20, max_percent: 90, poll_interval_secs: 60, language: "id" },
+        {
+          min_percent: 20,
+          max_percent: 90,
+          poll_interval_secs: 60,
+          language: "id",
+          auto_start: false,
+        },
         "id"
       )
     ).toBeNull();
     expect(
       validateConfig(
-        { min_percent: 4, max_percent: 90, poll_interval_secs: 60, language: "en" },
+        {
+          min_percent: 4,
+          max_percent: 90,
+          poll_interval_secs: 60,
+          language: "en",
+          auto_start: false,
+        },
         "en"
       )
     ).toMatch(/5%/);
     expect(
       validateConfig(
-        { min_percent: 90, max_percent: 80, poll_interval_secs: 60, language: "id" },
+        {
+          min_percent: 90,
+          max_percent: 80,
+          poll_interval_secs: 60,
+          language: "id",
+          auto_start: false,
+        },
         "id"
       )
     ).toMatch(/minimum/i);
     expect(
       validateConfig(
-        { min_percent: 20, max_percent: 90, poll_interval_secs: 5, language: "en" },
+        {
+          min_percent: 20,
+          max_percent: 90,
+          poll_interval_secs: 5,
+          language: "en",
+          auto_start: false,
+        },
         "en"
       )
     ).toMatch(/10/);

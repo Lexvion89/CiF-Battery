@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CONFIG,
+  exportBatteryCsv,
   getBatteryHistory,
   getConfig,
   getLatestStatus,
@@ -132,6 +133,7 @@ export default function App() {
             samples={history}
             hours={hours}
             onChangeHours={handleRangeChange}
+            onExportCsv={() => exportBatteryCsv(hours)}
             cfg={cfg}
             lang={lang}
           />

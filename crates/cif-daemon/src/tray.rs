@@ -1,3 +1,4 @@
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -15,9 +16,14 @@ use crate::platform;
 use crate::polling::PollRunner;
 use crate::unix_now;
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "CiFBattery";
+
 struct TrayLabels {
     open_dashboard: &'static str,
     snooze: &'static str,
+    cancel_snooze: &'static str,
     toggle_lang: &'static str,
     exit: &'static str,
 }
@@ -27,12 +33,14 @@ fn labels(lang: Language) -> TrayLabels {
         Language::Id => TrayLabels {
             open_dashboard: "Buka Dashboard",
             snooze: "Jeda Notifikasi 1 Jam",
+            cancel_snooze: "Batalkan Jeda Notifikasi",
             toggle_lang: "Bahasa: ID → EN",
             exit: "Keluar",
         },
         Language::En => TrayLabels {
             open_dashboard: "Open Dashboard",
             snooze: "Snooze Alerts 1 Hour",
+            cancel_snooze: "Cancel Snooze",
             toggle_lang: "Language: EN → ID",
             exit: "Exit",
         },
@@ -182,17 +190,46 @@ fn create_tray(cfg: &AppConfig) -> Option<(TrayIcon, TrayMenuHandles)> {
     ))
 }
 
+fn sync_autostart(enabled: bool) {
+    let mut cmd = Command::new("reg.exe");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if enabled {
+        let Ok(exe) = std::env::current_exe() else {
+            tracing::warn!("failed to resolve current_exe for auto-start");
+            return;
+        };
+        let value = format!("\"{}\"", exe.display());
+        cmd.args([
+            "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f",
+        ]);
+    } else {
+        cmd.args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+    }
+    match cmd.output() {
+        Ok(out) if !out.status.success() && enabled => {
+            tracing::warn!(status = %out.status, "failed to update HKCU auto-start entry");
+        }
+        Err(err) => tracing::warn!(error = %err, "failed to invoke reg.exe"),
+        _ => {}
+    }
+}
+
 fn refresh_labels(
     handles: &TrayMenuHandles,
     tray: &TrayIcon,
     sample: Option<&BatterySample>,
     lang: Language,
+    snoozed: bool,
 ) {
     let lbl = labels(lang);
     let status_text = format_status(sample, lang);
     handles.status_item.set_text(&status_text);
     handles.open_item.set_text(lbl.open_dashboard);
-    handles.snooze_item.set_text(lbl.snooze);
+    handles.snooze_item.set_text(if snoozed {
+        lbl.cancel_snooze
+    } else {
+        lbl.snooze
+    });
     handles.lang_item.set_text(lbl.toggle_lang);
     handles.exit_item.set_text(lbl.exit);
     let _ = tray.set_tooltip(Some(format!("CiF Battery — {status_text}")));
@@ -203,19 +240,29 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
         return;
     };
 
+    let mut last_autostart = cfg.auto_start;
+    sync_autostart(last_autostart);
+
     let mut processes = platform::SysinfoProcessProvider::new();
     let battery = platform::default_battery_provider();
     let notifier = platform::default_notifier();
     let mut dashboard_child: Option<Child> = None;
 
+    let now_unix = unix_now();
     let mut last_sample = runner.tick(
-        unix_now(),
+        now_unix,
         &cfg,
         battery.as_ref(),
         &mut processes,
         notifier.as_ref(),
     );
-    refresh_labels(&handles, &tray, last_sample.as_ref(), cfg.language);
+    refresh_labels(
+        &handles,
+        &tray,
+        last_sample.as_ref(),
+        cfg.language,
+        runner.alert_sm.is_snoozed(now_unix),
+    );
 
     let mut next_poll = Instant::now() + Duration::from_secs(cfg.poll_interval_secs);
 
@@ -223,14 +270,25 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
         let now = Instant::now();
         if now >= next_poll {
             cfg = config::load_or_default(&config::config_path());
+            if cfg.auto_start != last_autostart {
+                last_autostart = cfg.auto_start;
+                sync_autostart(last_autostart);
+            }
+            let ts = unix_now();
             last_sample = runner.tick(
-                unix_now(),
+                ts,
                 &cfg,
                 battery.as_ref(),
                 &mut processes,
                 notifier.as_ref(),
             );
-            refresh_labels(&handles, &tray, last_sample.as_ref(), cfg.language);
+            refresh_labels(
+                &handles,
+                &tray,
+                last_sample.as_ref(),
+                cfg.language,
+                runner.alert_sm.is_snoozed(ts),
+            );
             next_poll = Instant::now() + Duration::from_secs(cfg.poll_interval_secs);
         }
 
@@ -252,8 +310,21 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
             if event.id == handles.open_id {
                 launch_dashboard(&mut dashboard_child);
             } else if event.id == handles.snooze_id {
-                runner.alert_sm.snooze_until(unix_now() + 3600);
-                tracing::info!("alerts snoozed for 1 hour");
+                let ts = unix_now();
+                if runner.alert_sm.is_snoozed(ts) {
+                    runner.alert_sm.clear_snooze();
+                    tracing::info!("alert snooze canceled");
+                } else {
+                    runner.alert_sm.snooze_until(ts + 3600);
+                    tracing::info!("alerts snoozed for 1 hour");
+                }
+                refresh_labels(
+                    &handles,
+                    &tray,
+                    last_sample.as_ref(),
+                    cfg.language,
+                    runner.alert_sm.is_snoozed(ts),
+                );
             } else if event.id == handles.lang_id {
                 cfg = config::load_or_default(&config::config_path());
                 cfg.language = match cfg.language {
@@ -263,7 +334,13 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                 if let Err(err) = config::save(&config::config_path(), &cfg) {
                     tracing::warn!(error = %err, "failed to save language toggle");
                 }
-                refresh_labels(&handles, &tray, last_sample.as_ref(), cfg.language);
+                refresh_labels(
+                    &handles,
+                    &tray,
+                    last_sample.as_ref(),
+                    cfg.language,
+                    runner.alert_sm.is_snoozed(unix_now()),
+                );
             } else if event.id == handles.exit_id {
                 drop(tray);
                 return;

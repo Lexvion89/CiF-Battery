@@ -166,9 +166,18 @@ mod tests {
             max_percent: 85,
             poll_interval_secs: 30,
             language: Language::En,
+            auto_start: true,
         };
         save(&path, &cfg).unwrap();
         assert_eq!(load_or_default(&path), cfg);
+
+        // Legacy V1 config without `auto_start` must deserialize with default false.
+        std::fs::write(
+            &path,
+            "min_percent = 25\nmax_percent = 85\npoll_interval_secs = 30\nlanguage = \"en\"\n",
+        )
+        .unwrap();
+        assert!(!load_or_default(&path).auto_start);
         let _ = std::fs::remove_file(&path);
     }
 }

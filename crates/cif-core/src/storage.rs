@@ -206,6 +206,29 @@ impl Store {
     }
 }
 
+pub fn format_battery_csv(samples: &[BatterySample]) -> String {
+    let mut out = String::from(
+        "ts_unix,percent,on_ac,is_charging,design_capacity_mwh,full_charge_capacity_mwh,remaining_mwh,rate_mw,cycle_count\n",
+    );
+    let opt = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_default();
+    let opt_i = |v: Option<i32>| v.map(|n| n.to_string()).unwrap_or_default();
+    for s in samples {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{}\n",
+            s.ts_unix,
+            s.percent,
+            u8::from(s.on_ac),
+            u8::from(s.is_charging),
+            opt(s.design_capacity_mwh),
+            opt(s.full_charge_capacity_mwh),
+            opt(s.remaining_mwh),
+            opt_i(s.rate_mw),
+            opt(s.cycle_count),
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +327,16 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn formats_battery_samples_as_csv() {
+        let csv = format_battery_csv(&[sample(1_000, 62)]);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(
+            lines[0],
+            "ts_unix,percent,on_ac,is_charging,design_capacity_mwh,full_charge_capacity_mwh,remaining_mwh,rate_mw,cycle_count"
+        );
+        assert_eq!(lines[1], "1000,62,0,0,41000,39000,20000,-8000,");
     }
 }

@@ -12,6 +12,7 @@ fn main() {
             commands::get_top_apps,
             commands::get_config,
             commands::save_config,
+            commands::export_battery_csv,
         ])
         .on_window_event(|window, event| {
             // Fully exit instead of hiding so WebView2 never stays resident in RAM.

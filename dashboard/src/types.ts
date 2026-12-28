@@ -5,6 +5,7 @@ export interface AppConfig {
   max_percent: number;
   poll_interval_secs: number;
   language: Language;
+  auto_start: boolean;
 }
 
 export interface BatterySample {

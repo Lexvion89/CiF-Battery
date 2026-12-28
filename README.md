@@ -8,14 +8,15 @@ CiF Battery memakai arsitektur **dua proses terpisah** agar RAM tetap ringan:
 
 1. **`cif-daemon.exe`** (`crates/cif-daemon`) — *system tray daemon* Rust native tanpa WebView, tanpa hak Administrator/UAC.
    - Polling hemat daya (default **60 detik**, tidur via `MsgWaitForMultipleObjectsEx`).
-   - Notifikasi Windows Toast anti-spam dengan *hysteresis* 3% di batas default **min 20% / maks 90%**.
+   - Notifikasi Windows Toast anti-spam dengan *hysteresis* 3% di batas default **min 20% / maks 90%**, lengkap dengan toggle **Jeda 1 Jam / Batalkan Jeda**.
    - Peringkat beban aplikasi estimasi berbasis CPU%, RAM, dan disk I/O delta (`sysinfo`).
    - Menyimpan riwayat ke `%LOCALAPPDATA%\CiFBattery\data.db` (SQLite WAL, *pruning* otomatis 30 hari) dan log harian ke `%LOCALAPPDATA%\CiFBattery\logs\`.
+   - Dukungan **auto-start Windows** opsional (default mati, lewat `HKCU\...\Run` tanpa Admin).
 2. **`cif-dashboard.exe`** (`dashboard/`) — dashboard **Tauri v2 + React + TypeScript** yang dibuka *on-demand* dari *system tray*.
    - Menampilkan kartu kesehatan baterai (*wear level*, kapasitas desain vs penuh, daya Watt, siklus, ETA).
-   - Grafik riwayat baterai SVG ringan (24 jam / 7 hari) dengan garis batas min/maks.
+   - Grafik riwayat baterai SVG ringan (24 jam / 7 hari) dengan garis batas min/maks & tombol **Ekspor CSV**.
    - Tabel Top 10 aplikasi paling membebani daya.
-   - Pengaturan ambang min/maks, interval polling, dan toggle **2 bahasa (Indonesia / Inggris)**.
+   - Pengaturan ambang min/maks, interval polling, auto-start Windows, dan toggle **2 bahasa (Indonesia / Inggris)**.
    - Saat jendela ditutup, proses `cif-dashboard.exe` & WebView2 **keluar sepenuhnya** dari memori (bukan *hide*).
 
 ```text
