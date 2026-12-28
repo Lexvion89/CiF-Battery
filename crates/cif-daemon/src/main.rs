@@ -50,18 +50,19 @@ impl Drop for SingleInstanceGuard {
 }
 
 #[cfg(windows)]
-fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+fn acquire_single_instance() -> Result<Option<SingleInstanceGuard>, String> {
     use windows::core::w;
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
 
     unsafe {
-        let handle = CreateMutexW(None, false, w!("Local\\CiFBatteryDaemon")).ok()?;
+        let handle =
+            CreateMutexW(None, false, w!("Local\\CiFBatteryDaemon")).map_err(|e| e.to_string())?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = windows::Win32::Foundation::CloseHandle(handle);
-            return None;
+            return Ok(None);
         }
-        Some(SingleInstanceGuard(handle))
+        Ok(Some(SingleInstanceGuard(handle)))
     }
 }
 
@@ -79,10 +80,14 @@ fn main() {
     #[cfg(windows)]
     let _instance_guard = if !once {
         match acquire_single_instance() {
-            Some(guard) => Some(guard),
-            None => {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
                 tracing::info!("cif-daemon is already running; exiting duplicate instance");
                 return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "single-instance mutex failed; continuing startup");
+                None
             }
         }
     } else {

@@ -53,6 +53,12 @@ export function formatTimestamp(tsUnix: number, lang: Language, withDate = false
   return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 }
 
+/** Parses a whole non-negative integer string, rejecting decimals or trailing text. */
+export function parseStrictInt(raw: string): number {
+  const trimmed = raw.trim();
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
+
 /** Mirrors validation rules in `crates/cif-core/src/config.rs`. */
 export function validateConfig(cfg: AppConfig, lang: Language): string | null {
   const m = MESSAGES[lang];

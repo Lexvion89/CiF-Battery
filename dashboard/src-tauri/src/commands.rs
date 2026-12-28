@@ -14,6 +14,13 @@ pub struct BatteryStatusDto {
     pub eta_minutes: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DashboardSnapshotDto {
+    pub status: Option<BatteryStatusDto>,
+    pub history: Vec<BatterySample>,
+    pub top_apps: Vec<ProcessLoad>,
+}
+
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -21,19 +28,58 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
+fn build_status_dto(sample: BatterySample) -> BatteryStatusDto {
+    BatteryStatusDto {
+        wear_level_pct: wear_level_pct(sample.design_capacity_mwh, sample.full_charge_capacity_mwh),
+        eta_minutes: estimate_eta_minutes(&sample),
+        sample,
+    }
+}
+
+pub fn dashboard_snapshot_from_db(
+    db_path: &Path,
+    hours: u32,
+    limit: usize,
+    now_unix: i64,
+) -> Result<DashboardSnapshotDto, String> {
+    if !db_path.exists() {
+        return Ok(DashboardSnapshotDto {
+            status: None,
+            history: Vec::new(),
+            top_apps: Vec::new(),
+        });
+    }
+    let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
+    let status = store
+        .query_latest_battery_sample()
+        .map_err(|e| e.to_string())?
+        .map(build_status_dto);
+    let since = now_unix.saturating_sub(i64::from(hours.max(1)) * 3600);
+    let history = store
+        .query_battery_since(since)
+        .map_err(|e| e.to_string())?;
+    let top_apps = store
+        .query_latest_top_apps(limit.clamp(1, 50))
+        .map_err(|e| e.to_string())?;
+    Ok(DashboardSnapshotDto {
+        status,
+        history,
+        top_apps,
+    })
+}
+
 pub fn latest_status_from_db(db_path: &Path) -> Result<Option<BatteryStatusDto>, String> {
     if !db_path.exists() {
         return Ok(None);
     }
     let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
-    let Some(sample) = store.query_latest_battery_sample().map_err(|e| e.to_string())? else {
+    let Some(sample) = store
+        .query_latest_battery_sample()
+        .map_err(|e| e.to_string())?
+    else {
         return Ok(None);
     };
-    Ok(Some(BatteryStatusDto {
-        wear_level_pct: wear_level_pct(sample.design_capacity_mwh, sample.full_charge_capacity_mwh),
-        eta_minutes: estimate_eta_minutes(&sample),
-        sample,
-    }))
+    Ok(Some(build_status_dto(sample)))
 }
 
 pub fn battery_history_from_db(
@@ -63,12 +109,12 @@ pub fn save_config_to_path(cfg_path: &Path, cfg: &AppConfig) -> Result<(), Strin
     config::save(cfg_path, cfg).map_err(|e| e.to_string())
 }
 
-fn csv_output_path() -> std::path::PathBuf {
+fn csv_output_path(hours: u32) -> std::path::PathBuf {
     let dir = std::env::var_os("USERPROFILE")
         .map(|home| std::path::PathBuf::from(home).join("Downloads"))
         .filter(|p| p.is_dir())
         .unwrap_or_else(config::data_dir);
-    dir.join("cif-battery-report.csv")
+    dir.join(format!("cif-battery-report-{}h.csv", hours.max(1)))
 }
 
 pub fn export_battery_csv_to_path(
@@ -86,6 +132,14 @@ pub fn export_battery_csv_to_path(
     }
     std::fs::write(out_path, csv).map_err(|e| e.to_string())?;
     Ok(out_path.display().to_string())
+}
+
+#[tauri::command]
+pub fn get_dashboard_snapshot(
+    hours: u32,
+    limit: Option<usize>,
+) -> Result<DashboardSnapshotDto, String> {
+    dashboard_snapshot_from_db(&config::db_path(), hours, limit.unwrap_or(10), unix_now())
 }
 
 #[tauri::command]
@@ -110,12 +164,39 @@ pub fn get_config() -> AppConfig {
 
 #[tauri::command]
 pub fn save_config(cfg: AppConfig) -> Result<(), String> {
-    save_config_to_path(&config::config_path(), &cfg)
+    let cfg_path = config::config_path();
+    #[cfg(windows)]
+    let prev = config::load_or_default(&cfg_path);
+    save_config_to_path(&cfg_path, &cfg)?;
+    #[cfg(windows)]
+    if cfg.auto_start != prev.auto_start {
+        let daemon_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("cif-daemon.exe")))
+            .ok_or_else(|| {
+                let _ = save_config_to_path(&cfg_path, &prev);
+                "cannot locate cif-daemon.exe".to_string()
+            })?;
+        if cfg.auto_start && !daemon_exe.is_file() {
+            let _ = save_config_to_path(&cfg_path, &prev);
+            return Err(format!("missing {}", daemon_exe.display()));
+        }
+        if let Err(err) = config::sync_autostart(cfg.auto_start, &daemon_exe) {
+            let _ = save_config_to_path(&cfg_path, &prev);
+            return Err(err.to_string());
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn export_battery_csv(hours: u32) -> Result<String, String> {
-    export_battery_csv_to_path(&config::db_path(), &csv_output_path(), hours, unix_now())
+    export_battery_csv_to_path(
+        &config::db_path(),
+        &csv_output_path(hours),
+        hours,
+        unix_now(),
+    )
 }
 
 #[cfg(test)]
@@ -135,8 +216,14 @@ mod tests {
     fn missing_db_returns_empty_without_error() {
         let missing = temp_path("missing", "db");
         assert_eq!(latest_status_from_db(&missing).unwrap(), None);
-        assert!(battery_history_from_db(&missing, 24, 100_000).unwrap().is_empty());
+        assert!(battery_history_from_db(&missing, 24, 100_000)
+            .unwrap()
+            .is_empty());
         assert!(top_apps_from_db(&missing, 10).unwrap().is_empty());
+        let snap = dashboard_snapshot_from_db(&missing, 24, 10, 100_000).unwrap();
+        assert_eq!(snap.status, None);
+        assert!(snap.history.is_empty());
+        assert!(snap.top_apps.is_empty());
     }
 
     #[test]
@@ -195,6 +282,14 @@ mod tests {
         let apps = top_apps_from_db(&path, 10).unwrap();
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].app_name, "code.exe");
+
+        let snap = dashboard_snapshot_from_db(&path, 1, 10, now).unwrap();
+        assert_eq!(snap.status, Some(status));
+        assert_eq!(snap.history, hist_1h);
+        assert_eq!(snap.top_apps, apps);
+
+        assert!(csv_output_path(24).ends_with("cif-battery-report-24h.csv"));
+        assert!(csv_output_path(168).ends_with("cif-battery-report-168h.csv"));
 
         let saved_csv = export_battery_csv_to_path(&path, &csv_path, 24, now).unwrap();
         assert_eq!(saved_csv, csv_path.display().to_string());

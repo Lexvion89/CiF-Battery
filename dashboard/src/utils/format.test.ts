@@ -6,6 +6,7 @@ import {
   formatPercent,
   formatWatts,
   formatWh,
+  parseStrictInt,
   validateConfig,
 } from "./format";
 
@@ -43,6 +44,17 @@ describe("downsampleSamples", () => {
     expect(out[0]).toBe(0);
     expect(out[out.length - 1]).toBe(999);
     expect(downsampleSamples([1, 2, 3], 10)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("parseStrictInt", () => {
+  it("accepts only whole non-negative integers", () => {
+    expect(parseStrictInt("20")).toBe(20);
+    expect(parseStrictInt(" 60 ")).toBe(60);
+    expect(Number.isNaN(parseStrictInt("20.9"))).toBe(true);
+    expect(Number.isNaN(parseStrictInt(""))).toBe(true);
+    expect(Number.isNaN(parseStrictInt("-5"))).toBe(true);
+    expect(Number.isNaN(parseStrictInt("20abc"))).toBe(true);
   });
 });
 

@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, BatterySample, BatteryStatusDto, ProcessLoad } from "./types";
+import type {
+  AppConfig,
+  BatterySample,
+  BatteryStatusDto,
+  DashboardSnapshotDto,
+  ProcessLoad,
+} from "./types";
 
 export const DEFAULT_CONFIG: AppConfig = {
   min_percent: 20,
@@ -11,6 +17,14 @@ export const DEFAULT_CONFIG: AppConfig = {
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function getDashboardSnapshot(
+  hours: number,
+  limit = 10
+): Promise<DashboardSnapshotDto> {
+  if (!isTauriRuntime()) return { status: null, history: [], top_apps: [] };
+  return invoke<DashboardSnapshotDto>("get_dashboard_snapshot", { hours, limit });
 }
 
 export async function getLatestStatus(): Promise<BatteryStatusDto | null> {

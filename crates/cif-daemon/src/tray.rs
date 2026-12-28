@@ -1,4 +1,3 @@
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -15,10 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::platform;
 use crate::polling::PollRunner;
 use crate::unix_now;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "CiFBattery";
 
 struct TrayLabels {
     open_dashboard: &'static str,
@@ -191,26 +186,12 @@ fn create_tray(cfg: &AppConfig) -> Option<(TrayIcon, TrayMenuHandles)> {
 }
 
 fn sync_autostart(enabled: bool) {
-    let mut cmd = Command::new("reg.exe");
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    if enabled {
-        let Ok(exe) = std::env::current_exe() else {
-            tracing::warn!("failed to resolve current_exe for auto-start");
-            return;
-        };
-        let value = format!("\"{}\"", exe.display());
-        cmd.args([
-            "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f",
-        ]);
-    } else {
-        cmd.args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
-    }
-    match cmd.output() {
-        Ok(out) if !out.status.success() && enabled => {
-            tracing::warn!(status = %out.status, "failed to update HKCU auto-start entry");
-        }
-        Err(err) => tracing::warn!(error = %err, "failed to invoke reg.exe"),
-        _ => {}
+    let Ok(exe) = std::env::current_exe() else {
+        tracing::warn!("failed to resolve current_exe for auto-start");
+        return;
+    };
+    if let Err(err) = config::sync_autostart(enabled, &exe) {
+        tracing::warn!(error = %err, enabled, "failed to update HKCU auto-start entry");
     }
 }
 
@@ -241,7 +222,9 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
     };
 
     let mut last_autostart = cfg.auto_start;
-    sync_autostart(last_autostart);
+    if last_autostart {
+        sync_autostart(true);
+    }
 
     let mut processes = platform::SysinfoProcessProvider::new();
     let battery = platform::default_battery_provider();

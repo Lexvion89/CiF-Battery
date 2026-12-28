@@ -150,7 +150,7 @@ impl AlertStateMachine {
 
 - `battery_samples`: `id`, `ts_unix`, `percent`, `on_ac`, `is_charging`, `design_capacity_mwh`, `full_charge_capacity_mwh`, `remaining_mwh`, `rate_mw` (nullable), `cycle_count` (nullable)
 - `process_snapshots`: `id`, `ts_unix`, `app_name`, `pid`, `cpu_pct`, `memory_mb`, `disk_bytes_delta`, `load_score`
-- Retensi otomatis (pruning): simpan sampel detail 30 hari terakhir agar ukuran DB tetap kecil (beberapa MB).
+- Retensi otomatis (pruning): simpan sampel detail 30 hari terakhir agar ukuran DB tetap stabil (~40–50 MB pada puncak ~432 ribu baris `process_snapshots`).
 
 ## Testing Strategy
 

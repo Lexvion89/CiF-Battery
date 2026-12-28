@@ -60,10 +60,23 @@ impl Store {
                 .map(|_| c)
         }) {
             Ok(c) => c,
-            Err(_) => Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )?,
+            Err(err) => {
+                let is_wal_init_err = matches!(
+                    err,
+                    rusqlite::Error::SqliteFailure(ref ffi, _)
+                        if matches!(
+                            ffi.code,
+                            rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::ReadOnly
+                        )
+                );
+                if !is_wal_init_err {
+                    return Err(err);
+                }
+                Connection::open_with_flags(
+                    path,
+                    OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?
+            }
         };
         conn.busy_timeout(Duration::from_secs(3))?;
         Ok(Self { conn })

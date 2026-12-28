@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { AppConfig, Language } from "../types";
 import { MESSAGES } from "../i18n/messages";
-import { validateConfig } from "../utils/format";
+import { parseStrictInt, validateConfig } from "../utils/format";
 
 interface Props {
   cfg: AppConfig;
@@ -21,19 +21,31 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
 
   useEffect(() => {
     setMinText(String(cfg.min_percent));
+  }, [cfg.min_percent]);
+
+  useEffect(() => {
     setMaxText(String(cfg.max_percent));
+  }, [cfg.max_percent]);
+
+  useEffect(() => {
     setIntervalText(String(cfg.poll_interval_secs));
+  }, [cfg.poll_interval_secs]);
+
+  useEffect(() => {
     setLanguage(cfg.language);
+  }, [cfg.language]);
+
+  useEffect(() => {
     setAutoStart(cfg.auto_start);
-  }, [cfg]);
+  }, [cfg.auto_start]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     const next: AppConfig = {
-      min_percent: Number.parseInt(minText, 10),
-      max_percent: Number.parseInt(maxText, 10),
-      poll_interval_secs: Number.parseInt(intervalText, 10),
+      min_percent: parseStrictInt(minText),
+      max_percent: parseStrictInt(maxText),
+      poll_interval_secs: parseStrictInt(intervalText),
       language,
       auto_start: autoStart,
     };
@@ -64,6 +76,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
               type="number"
               min={5}
               max={99}
+              step={1}
               value={minText}
               onChange={(e) => setMinText(e.target.value)}
             />
@@ -74,6 +87,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
               type="number"
               min={6}
               max={100}
+              step={1}
               value={maxText}
               onChange={(e) => setMaxText(e.target.value)}
             />
@@ -83,6 +97,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
             <input
               type="number"
               min={10}
+              step={1}
               value={intervalText}
               onChange={(e) => setIntervalText(e.target.value)}
             />

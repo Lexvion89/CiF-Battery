@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CONFIG,
   exportBatteryCsv,
-  getBatteryHistory,
   getConfig,
-  getLatestStatus,
-  getTopApps,
+  getDashboardSnapshot,
   saveConfig,
 } from "./api";
 import { HealthCard } from "./components/HealthCard";
@@ -24,6 +22,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  const langSeq = useRef(0);
 
   const lang = cfg.language;
   const m = MESSAGES[lang];
@@ -33,17 +32,15 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
-      const [latest, hist, top, loadedCfg] = await Promise.all([
-        getLatestStatus(),
-        getBatteryHistory(rangeHours),
-        getTopApps(10),
+      const [snapshot, loadedCfg] = await Promise.all([
+        getDashboardSnapshot(rangeHours, 10),
         includeConfig ? getConfig() : Promise.resolve(null),
       ]);
       if (seq !== requestSeq.current) return;
       if (loadedCfg) setCfg(loadedCfg);
-      setStatus(latest);
-      setHistory(hist);
-      setApps(top);
+      setStatus(snapshot.status);
+      setHistory(snapshot.history);
+      setApps(snapshot.top_apps);
     } catch (err) {
       if (seq !== requestSeq.current) return;
       setError(String(err));
@@ -64,6 +61,7 @@ export default function App() {
   };
 
   const handleLanguageSwitch = async (next: Language) => {
+    const seq = ++langSeq.current;
     const prev = cfg;
     const updated = { ...cfg, language: next };
     setCfg(updated);
@@ -71,6 +69,7 @@ export default function App() {
     try {
       await saveConfig(updated);
     } catch (err) {
+      if (seq !== langSeq.current) return;
       setCfg(prev);
       setError(String(err));
     }

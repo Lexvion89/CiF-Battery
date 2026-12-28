@@ -35,3 +35,9 @@ export interface ProcessLoad {
   disk_bytes_delta: number;
   load_score: number;
 }
+
+export interface DashboardSnapshotDto {
+  status: BatteryStatusDto | null;
+  history: BatterySample[];
+  top_apps: ProcessLoad[];
+}

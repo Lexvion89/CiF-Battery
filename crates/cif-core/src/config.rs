@@ -74,11 +74,41 @@ pub fn save(path: &Path, cfg: &AppConfig) -> Result<(), ConfigError> {
             std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io(e.to_string()))?;
         }
     }
-    let tmp = path.with_extension("toml.tmp");
+    // Include PID so concurrent saves from daemon and dashboard never collide on one temp file.
+    let tmp = PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
     std::fs::write(&tmp, encoded).map_err(|e| ConfigError::Io(e.to_string()))?;
     if let Err(err) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(ConfigError::Io(err.to_string()));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn sync_autostart(enabled: bool, exe_path: &Path) -> Result<(), ConfigError> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const RUN_VALUE: &str = "CiFBattery";
+
+    let mut cmd = Command::new("reg.exe");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if enabled {
+        let value = format!("\"{}\"", exe_path.display());
+        cmd.args([
+            "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f",
+        ]);
+    } else {
+        cmd.args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+    }
+    let out = cmd.output().map_err(|e| ConfigError::Io(e.to_string()))?;
+    if enabled && !out.status.success() {
+        return Err(ConfigError::Io(format!(
+            "reg.exe exited with {}",
+            out.status
+        )));
     }
     Ok(())
 }

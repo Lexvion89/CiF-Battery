@@ -26,7 +26,7 @@ export function HistoryChart({
 }: Props) {
   const m = MESSAGES[lang];
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [exportNote, setExportNote] = useState<string | null>(null);
+  const [exportNote, setExportNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [exporting, setExporting] = useState(false);
   const samples = useMemo(() => downsampleSamples(rawSamples, 240), [rawSamples]);
 
@@ -34,14 +34,18 @@ export function HistoryChart({
     setHoveredIdx(null);
   }, [samples]);
 
+  useEffect(() => {
+    setExportNote(null);
+  }, [hours]);
+
   const handleExport = async () => {
     setExporting(true);
     setExportNote(null);
     try {
       const savedPath = await onExportCsv();
-      if (savedPath) setExportNote(`${m.exportSaved} ${savedPath}`);
+      if (savedPath) setExportNote({ kind: "ok", text: `${m.exportSaved} ${savedPath}` });
     } catch (err) {
-      setExportNote(`${m.errorPrefix} ${String(err)}`);
+      setExportNote({ kind: "err", text: `${m.errorPrefix} ${String(err)}` });
     } finally {
       setExporting(false);
     }
@@ -97,7 +101,18 @@ export function HistoryChart({
         </div>
       </div>
 
-      {exportNote && <p className="save-ok small export-note">{exportNote}</p>}
+      {exportNote && (
+        <p
+          className={
+            exportNote.kind === "ok"
+              ? "save-ok small export-note"
+              : "save-err small export-note"
+          }
+          role="status"
+        >
+          {exportNote.text}
+        </p>
+      )}
 
       {samples.length < 2 ? (
         <p className="muted empty-inline">{m.historyEmpty}</p>
