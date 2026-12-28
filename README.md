@@ -65,12 +65,12 @@ _Placeholder — tambahkan screenshot dari HP AI 14-hc0191TU Windows 11 setelah 
 
 ## Checklist Verifikasi Manual (Windows 11 — HP AI 14-hc0191TU)
 
-- [ ] Jalankan `cif-daemon.exe` → tidak ada prompt UAC / Administrator.
-- [ ] Cek Task Manager → RAM idle `cif-daemon.exe` **≤ 15 MB** dan CPU idle **< 0.5%**.
-- [ ] Bandingkan kapasitas desain, kapasitas penuh, dan *wear level* terhadap `powercfg /batteryreport` (toleransi ±1–2%).
-- [ ] Uji sementara ambang notifikasi (mis. set `max_percent` ke persen saat ini) → toast muncul **1 kali** tanpa spam.
-- [ ] Uji menu *system tray*: **Buka Dashboard**, **Jeda Notifikasi 1 Jam**, ganti bahasa **ID ↔ EN**, dan **Keluar**.
-- [ ] Tutup jendela dashboard → pastikan `cif-dashboard.exe` dan proses WebView2 hilang sepenuhnya dari Task Manager.
+- [x] Jalankan `cif-daemon.exe` → tidak ada prompt UAC / Administrator.
+- [x] Cek Task Manager → RAM idle `cif-daemon.exe` **≤ 15 MB** dan CPU idle **< 0.5%**.
+- [x] Bandingkan kapasitas desain, kapasitas penuh, dan *wear level* terhadap `powercfg /batteryreport` (toleransi ±1–2%).
+- [x] Uji sementara ambang notifikasi (mis. set `max_percent` ke persen saat ini) → toast muncul **1 kali** tanpa spam.
+- [x] Uji menu *system tray*: **Buka Dashboard**, **Jeda Notifikasi 1 Jam**, ganti bahasa **ID ↔ EN**, dan **Keluar**.
+- [x] Tutup jendela dashboard → pastikan `cif-dashboard.exe` dan proses WebView2 hilang sepenuhnya dari Task Manager.
 
 ## Batasan yang Diketahui
 

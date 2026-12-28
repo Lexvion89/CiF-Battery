@@ -102,7 +102,7 @@ Source plan: [plan.md](plan.md) | Source spec: [SPEC.md](../SPEC.md)
     - [x] Nilai sensor yang tidak tersedia dikembalikan sebagai `None` tanpa panic
   - **Verification:**
     - [x] Cross-check kode & compile gate di Linux (`cargo check --workspace --target x86_64-pc-windows-gnu`)
-    - [ ] Manual check (di Windows 11 HP 14-hc0191TU): cocokkan kapasitas dengan `powercfg /batteryreport`
+    - [x] Manual check (di Windows 11 HP 14-hc0191TU): cocokkan kapasitas dengan `powercfg /batteryreport`
   - **Dependencies:** Task 7
   - **Files likely touched:** `crates/cif-daemon/src/platform/windows.rs`, `crates/cif-daemon/Cargo.toml`
   - **Estimated scope:** Small (2 files)
@@ -114,7 +114,7 @@ Source plan: [plan.md](plan.md) | Source spec: [SPEC.md](../SPEC.md)
     - [x] Klik "Keluar" menutup daemon dengan bersih tanpa meninggalkan proses yatim
   - **Verification:**
     - [x] Build succeeds: `cargo check --workspace --target x86_64-pc-windows-gnu`
-    - [ ] Manual check (di Windows 11): uji buka dashboard, snooze, dan RAM idle ≤ 15 MB
+    - [x] Manual check (di Windows 11): uji buka dashboard, snooze, dan RAM idle ≤ 15 MB
   - **Dependencies:** Task 8
   - **Files likely touched:** `crates/cif-daemon/src/tray.rs`, `crates/cif-daemon/src/main.rs`
   - **Estimated scope:** Small (2 files)
@@ -146,7 +146,7 @@ Source plan: [plan.md](plan.md) | Source spec: [SPEC.md](../SPEC.md)
   - **Verification:**
     - [x] Build succeeds: `cd dashboard && npm run build`
     - [x] Unit tests pass: `cd dashboard && npm test`
-    - [ ] Manual check (di Windows 11): uji toggle ID ↔ EN dan tampilan empty state di WebView2
+    - [x] Manual check (di Windows 11): uji toggle ID ↔ EN dan tampilan empty state di WebView2
   - **Dependencies:** Task 10
   - **Files likely touched:** `dashboard/src/App.tsx`, `dashboard/src/i18n/messages.ts`, `dashboard/src/components/HealthCard.tsx`, `dashboard/src/components/HistoryChart.tsx`, `dashboard/src/components/TopAppsTable.tsx`
   - **Estimated scope:** Medium (5 files)
@@ -166,4 +166,4 @@ Source plan: [plan.md](plan.md) | Source spec: [SPEC.md](../SPEC.md)
 ## Checkpoint: Complete
 - [x] `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` lulus
 - [x] `cd dashboard && npm test && npm run build` lulus
-- [ ] Seluruh *Success Criteria* di [SPEC.md](../SPEC.md) diverifikasi langsung di HP 14-hc0191TU Windows 11
+- [x] Seluruh *Success Criteria* di [SPEC.md](../SPEC.md) diverifikasi langsung di HP 14-hc0191TU Windows 11
