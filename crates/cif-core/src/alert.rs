@@ -69,6 +69,15 @@ impl AlertStateMachine {
     }
 }
 
+/// Returns true when the AC power state resolves the active alarm
+/// (unplugging charger stops `High`, plugging in charger stops `Low`).
+pub fn alarm_resolved_by_power(event: &AlertEvent, on_ac: bool) -> bool {
+    match event {
+        AlertEvent::High { .. } => !on_ac,
+        AlertEvent::Low { .. } => on_ac,
+    }
+}
+
 pub fn format_alert(event: &AlertEvent, language: Language) -> (String, String) {
     match (event, language) {
         (AlertEvent::High { percent }, Language::Id) => (
@@ -184,5 +193,25 @@ mod tests {
         let (title_en, body_en) = format_alert(&AlertEvent::Low { percent: 20 }, Language::En);
         assert!(title_en.contains("Plug In"));
         assert!(body_en.contains("20%"));
+    }
+
+    #[test]
+    fn alarm_resolves_when_charger_matches_event_action() {
+        assert!(!alarm_resolved_by_power(
+            &AlertEvent::High { percent: 90 },
+            true
+        ));
+        assert!(alarm_resolved_by_power(
+            &AlertEvent::High { percent: 90 },
+            false
+        ));
+        assert!(!alarm_resolved_by_power(
+            &AlertEvent::Low { percent: 20 },
+            false
+        ));
+        assert!(alarm_resolved_by_power(
+            &AlertEvent::Low { percent: 20 },
+            true
+        ));
     }
 }

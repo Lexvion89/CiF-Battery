@@ -256,6 +256,8 @@ impl BatteryProvider for WindowsBatteryProvider {
 pub struct AlarmState {
     active_gen: std::sync::atomic::AtomicU64,
     next_gen: std::sync::atomic::AtomicU64,
+    /// 0 = none, 1 = Low (resolved when plugged in), 2 = High (resolved when unplugged).
+    triggered_kind: std::sync::atomic::AtomicU8,
 }
 
 impl AlarmState {
@@ -263,8 +265,23 @@ impl AlarmState {
         self.active_gen.load(Ordering::SeqCst) != 0
     }
 
-    fn begin(&self) -> u64 {
+    pub fn is_resolved_by_power(&self, on_ac: bool) -> bool {
+        match self.triggered_kind.load(Ordering::SeqCst) {
+            1 => cif_core::alert::alarm_resolved_by_power(&AlertEvent::Low { percent: 0 }, on_ac),
+            2 => {
+                cif_core::alert::alarm_resolved_by_power(&AlertEvent::High { percent: 100 }, on_ac)
+            }
+            _ => false,
+        }
+    }
+
+    fn begin(&self, event: &AlertEvent) -> u64 {
+        let kind = match event {
+            AlertEvent::Low { .. } => 1,
+            AlertEvent::High { .. } => 2,
+        };
         let gen = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.triggered_kind.store(kind, Ordering::SeqCst);
         self.active_gen.store(gen, Ordering::SeqCst);
         gen
     }
@@ -275,6 +292,7 @@ impl AlarmState {
             .compare_exchange(expected, 0, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
         {
+            self.triggered_kind.store(0, Ordering::SeqCst);
             stop_alarm_sound();
             let _ = std::fs::remove_file(config::alarm_state_path());
         }
@@ -282,8 +300,19 @@ impl AlarmState {
 
     pub fn stop(&self) {
         self.active_gen.store(0, Ordering::SeqCst);
+        self.triggered_kind.store(0, Ordering::SeqCst);
         stop_alarm_sound();
         let _ = std::fs::remove_file(config::alarm_state_path());
+    }
+}
+
+pub fn current_on_ac() -> Option<bool> {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status).ok()? };
+    match status.ACLineStatus {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
     }
 }
 
@@ -335,12 +364,12 @@ impl WindowsToastNotifier {
 impl Notifier for WindowsToastNotifier {
     fn notify(
         &self,
-        _event: &AlertEvent,
+        event: &AlertEvent,
         title: &str,
         body: &str,
         cfg: &AppConfig,
     ) -> CoreResult<()> {
-        let gen = self.alarm.begin();
+        let gen = self.alarm.begin(event);
         let marker_path = config::alarm_state_path();
         if let Some(parent) = marker_path.parent() {
             let _ = std::fs::create_dir_all(parent);
