@@ -49,6 +49,11 @@ export async function previewAlarmSound(sound: string): Promise<void> {
   await invoke("preview_alarm_sound", { sound });
 }
 
+export async function getAlarmState(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("get_alarm_state");
+}
+
 export async function stopAlarm(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("stop_alarm");

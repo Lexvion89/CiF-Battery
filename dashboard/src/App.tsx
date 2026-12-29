@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CONFIG,
   exportBatteryCsv,
+  getAlarmState,
   getConfig,
   getDashboardSnapshot,
   saveConfig,
@@ -56,6 +57,21 @@ export default function App() {
     void loadData(hours, true);
     // Load config only once on mount so range changes do not wipe unsaved SettingsPanel drafts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const id = window.setInterval(() => {
+      void getAlarmState()
+        .then((next) => {
+          if (active) setAlarmActive((prev) => (prev === next ? prev : next));
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
   }, []);
 
   const handleRangeChange = (nextHours: 24 | 168) => {

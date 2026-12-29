@@ -49,6 +49,7 @@ fn main() {
             commands::export_battery_csv,
             commands::list_system_sounds,
             commands::preview_alarm_sound,
+            commands::get_alarm_state,
             commands::stop_alarm,
         ])
         .on_window_event(|window, event| {

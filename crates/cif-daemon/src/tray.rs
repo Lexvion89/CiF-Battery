@@ -318,11 +318,13 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
 
         // Sync if Dashboard cleared alarm.active, charger state resolved the alarm, or Toast stopped it.
         if alarm.is_ringing() {
-            if !config::alarm_state_path().exists() {
+            if alarm.has_marker() && !config::alarm_state_path().exists() {
                 alarm.stop();
                 tracing::info!("alarm stopped from dashboard");
             } else if current_on_ac().is_some_and(|on_ac| alarm.is_resolved_by_power(on_ac)) {
                 alarm.stop();
+                // Trigger an immediate poll so AlertStateMachine latch and tray status update right away.
+                next_poll = Instant::now();
                 tracing::info!("alarm stopped automatically after charger state change");
             }
         }

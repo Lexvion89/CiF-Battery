@@ -247,6 +247,11 @@ pub fn preview_alarm_sound(sound: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_alarm_state() -> Option<String> {
+    read_alarm_state(&config::alarm_state_path())
+}
+
+#[tauri::command]
 pub fn stop_alarm() -> Result<(), String> {
     stop_alarm_at_path(&config::alarm_state_path())
 }

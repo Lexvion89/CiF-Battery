@@ -134,7 +134,7 @@ pub fn validate(cfg: &AppConfig) -> Result<(), ConfigError> {
     if cfg.poll_interval_secs < 10 {
         return Err(ConfigError::PollIntervalTooShort(cfg.poll_interval_secs));
     }
-    if !cfg.alarm_sound.is_empty() && !is_valid_sound_name(&cfg.alarm_sound) {
+    if !is_valid_sound_name(&cfg.alarm_sound) {
         return Err(ConfigError::InvalidAlarmSound(cfg.alarm_sound.clone()));
     }
     Ok(())
@@ -257,6 +257,15 @@ mod tests {
         assert_eq!(
             validate(&bad_sound),
             Err(ConfigError::InvalidAlarmSound("../evil.wav".into()))
+        );
+
+        let empty_sound = AppConfig {
+            alarm_sound: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            validate(&empty_sound),
+            Err(ConfigError::InvalidAlarmSound(String::new()))
         );
     }
 

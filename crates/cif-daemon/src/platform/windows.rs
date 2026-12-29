@@ -1,7 +1,6 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use cif_core::config;
@@ -252,57 +251,87 @@ impl BatteryProvider for WindowsBatteryProvider {
     }
 }
 
+struct ActiveAlarm {
+    gen: u64,
+    event: AlertEvent,
+    marker_written: bool,
+}
+
+#[derive(Default)]
+struct AlarmInner {
+    next_gen: u64,
+    active: Option<ActiveAlarm>,
+}
+
 #[derive(Default)]
 pub struct AlarmState {
-    active_gen: std::sync::atomic::AtomicU64,
-    next_gen: std::sync::atomic::AtomicU64,
-    /// 0 = none, 1 = Low (resolved when plugged in), 2 = High (resolved when unplugged).
-    triggered_kind: std::sync::atomic::AtomicU8,
+    inner: std::sync::Mutex<AlarmInner>,
 }
 
 impl AlarmState {
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, AlarmInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn is_ringing(&self) -> bool {
-        self.active_gen.load(Ordering::SeqCst) != 0
+        self.lock_inner().active.is_some()
+    }
+
+    pub fn has_marker(&self) -> bool {
+        self.lock_inner()
+            .active
+            .as_ref()
+            .is_some_and(|a| a.marker_written)
     }
 
     pub fn is_resolved_by_power(&self, on_ac: bool) -> bool {
-        match self.triggered_kind.load(Ordering::SeqCst) {
-            1 => cif_core::alert::alarm_resolved_by_power(&AlertEvent::Low { percent: 0 }, on_ac),
-            2 => {
-                cif_core::alert::alarm_resolved_by_power(&AlertEvent::High { percent: 100 }, on_ac)
-            }
-            _ => false,
-        }
+        self.lock_inner()
+            .active
+            .as_ref()
+            .is_some_and(|a| cif_core::alert::alarm_resolved_by_power(&a.event, on_ac))
     }
 
-    fn begin(&self, event: &AlertEvent) -> u64 {
-        let kind = match event {
-            AlertEvent::Low { .. } => 1,
-            AlertEvent::High { .. } => 2,
-        };
-        let gen = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        self.triggered_kind.store(kind, Ordering::SeqCst);
-        self.active_gen.store(gen, Ordering::SeqCst);
+    fn start(&self, event: &AlertEvent, title: &str, body: &str, sound_name: &str) -> u64 {
+        let mut inner = self.lock_inner();
+        inner.next_gen = inner.next_gen.saturating_add(1);
+        let gen = inner.next_gen;
+
+        let marker_path = config::alarm_state_path();
+        if let Some(parent) = marker_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let marker_written = std::fs::write(&marker_path, format!("{title} — {body}")).is_ok();
+        start_alarm_sound(sound_name);
+
+        inner.active = Some(ActiveAlarm {
+            gen,
+            event: event.clone(),
+            marker_written,
+        });
         gen
     }
 
     fn stop_if_gen(&self, expected: u64) {
-        if self
-            .active_gen
-            .compare_exchange(expected, 0, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            self.triggered_kind.store(0, Ordering::SeqCst);
+        let mut inner = self.lock_inner();
+        if inner.active.as_ref().is_some_and(|a| a.gen == expected) {
+            inner.active = None;
             stop_alarm_sound();
             let _ = std::fs::remove_file(config::alarm_state_path());
         }
     }
 
     pub fn stop(&self) {
-        self.active_gen.store(0, Ordering::SeqCst);
-        self.triggered_kind.store(0, Ordering::SeqCst);
-        stop_alarm_sound();
-        let _ = std::fs::remove_file(config::alarm_state_path());
+        let mut inner = self.lock_inner();
+        if inner.active.take().is_some() {
+            stop_alarm_sound();
+            let _ = std::fs::remove_file(config::alarm_state_path());
+        }
+    }
+}
+
+impl Drop for AlarmState {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -369,13 +398,7 @@ impl Notifier for WindowsToastNotifier {
         body: &str,
         cfg: &AppConfig,
     ) -> CoreResult<()> {
-        let gen = self.alarm.begin(event);
-        let marker_path = config::alarm_state_path();
-        if let Some(parent) = marker_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&marker_path, format!("{title} — {body}"));
-        start_alarm_sound(&cfg.alarm_sound);
+        let gen = self.alarm.start(event, title, body, &cfg.alarm_sound);
 
         let stop_label = match cfg.language {
             Language::Id => "Matikan Alarm",

@@ -58,10 +58,16 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
     };
   }, []);
 
-  const soundOptions =
-    alarmSound && !systemSounds.includes(alarmSound)
-      ? [alarmSound, ...systemSounds]
-      : systemSounds;
+  const effectiveAlarmSound = alarmSound || systemSounds[0] || "Alarm01.wav";
+  const soundOptions = systemSounds.includes(effectiveAlarmSound)
+    ? systemSounds
+    : [effectiveAlarmSound, ...systemSounds];
+
+  const handlePreviewSound = () => {
+    void previewAlarmSound(effectiveAlarmSound).catch((err) => {
+      setFeedback({ kind: "err", text: String(err) });
+    });
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -72,7 +78,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
       poll_interval_secs: parseStrictInt(intervalText),
       language,
       auto_start: autoStart,
-      alarm_sound: alarmSound,
+      alarm_sound: effectiveAlarmSound,
     };
     const err = validateConfig(next, lang);
     if (err) {
@@ -143,7 +149,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
           <div className="sound-picker">
             <select
               aria-label={m.labelAlarmSound}
-              value={alarmSound}
+              value={effectiveAlarmSound}
               onChange={(e) => setAlarmSound(e.target.value)}
             >
               {soundOptions.map((name) => (
@@ -155,8 +161,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
             <button
               type="button"
               className="btn"
-              disabled={!alarmSound}
-              onClick={() => void previewAlarmSound(alarmSound)}
+              onClick={handlePreviewSound}
             >
               {m.testSound}
             </button>
