@@ -7,6 +7,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   poll_interval_secs: 60,
   language: "id",
   auto_start: false,
+  alarm_sound: "Alarm01.wav",
 };
 
 function isTauriRuntime(): boolean {
@@ -17,7 +18,9 @@ export async function getDashboardSnapshot(
   hours: number,
   limit = 10
 ): Promise<DashboardSnapshotDto> {
-  if (!isTauriRuntime()) return { status: null, history: [], top_apps: [] };
+  if (!isTauriRuntime()) {
+    return { status: null, history: [], top_apps: [], alarm_active: null };
+  }
   return invoke<DashboardSnapshotDto>("get_dashboard_snapshot", { hours, limit });
 }
 
@@ -34,4 +37,19 @@ export async function saveConfig(cfg: AppConfig): Promise<void> {
 export async function exportBatteryCsv(hours: number): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke<string>("export_battery_csv", { hours });
+}
+
+export async function listSystemSounds(): Promise<string[]> {
+  if (!isTauriRuntime()) return ["Alarm01.wav"];
+  return invoke<string[]>("list_system_sounds");
+}
+
+export async function previewAlarmSound(sound: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("preview_alarm_sound", { sound });
+}
+
+export async function stopAlarm(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("stop_alarm");
 }

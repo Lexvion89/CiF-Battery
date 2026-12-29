@@ -1,4 +1,4 @@
-use cif_core::model::{AlertEvent, BatterySample, Language};
+use cif_core::model::{AlertEvent, AppConfig, BatterySample};
 use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
 
 #[derive(Default)]
@@ -29,9 +29,16 @@ impl Notifier for LogNotifier {
         event: &AlertEvent,
         title: &str,
         body: &str,
-        language: Language,
+        cfg: &AppConfig,
     ) -> CoreResult<()> {
-        tracing::info!(?event, ?language, title, body, "mock notification");
+        tracing::info!(
+            ?event,
+            language = ?cfg.language,
+            alarm_sound = %cfg.alarm_sound,
+            title,
+            body,
+            "mock alarm notification"
+        );
         Ok(())
     }
 }

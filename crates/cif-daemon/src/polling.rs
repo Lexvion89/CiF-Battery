@@ -46,7 +46,7 @@ impl PollRunner {
             .evaluate(sample.percent, sample.on_ac, now_unix, cfg)
         {
             let (title, body) = format_alert(&event, cfg.language);
-            if let Err(err) = notifier.notify(&event, &title, &body, cfg.language) {
+            if let Err(err) = notifier.notify(&event, &title, &body, cfg) {
                 tracing::warn!(error = %err, "failed to deliver notification");
             }
         }
@@ -118,9 +118,9 @@ mod tests {
             event: &AlertEvent,
             _title: &str,
             _body: &str,
-            language: Language,
+            cfg: &AppConfig,
         ) -> CoreResult<()> {
-            self.sent.borrow_mut().push((event.clone(), language));
+            self.sent.borrow_mut().push((event.clone(), cfg.language));
             Ok(())
         }
     }

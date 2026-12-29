@@ -1,4 +1,4 @@
-use crate::model::{AlertEvent, BatterySample, Language, ProcessMetric};
+use crate::model::{AlertEvent, AppConfig, BatterySample, ProcessMetric};
 
 pub type CoreResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -16,6 +16,6 @@ pub trait Notifier {
         event: &AlertEvent,
         title: &str,
         body: &str,
-        language: Language,
+        cfg: &AppConfig,
     ) -> CoreResult<()>;
 }

@@ -68,6 +68,7 @@ describe("validateConfig", () => {
           poll_interval_secs: 60,
           language: "id",
           auto_start: false,
+          alarm_sound: "Alarm01.wav",
         },
         "id"
       )
@@ -80,6 +81,7 @@ describe("validateConfig", () => {
           poll_interval_secs: 60,
           language: "en",
           auto_start: false,
+          alarm_sound: "Alarm01.wav",
         },
         "en"
       )
@@ -92,6 +94,7 @@ describe("validateConfig", () => {
           poll_interval_secs: 60,
           language: "id",
           auto_start: false,
+          alarm_sound: "Alarm01.wav",
         },
         "id"
       )
@@ -104,6 +107,7 @@ describe("validateConfig", () => {
           poll_interval_secs: 5,
           language: "en",
           auto_start: false,
+          alarm_sound: "Alarm01.wav",
         },
         "en"
       )

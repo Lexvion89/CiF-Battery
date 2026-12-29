@@ -47,6 +47,10 @@ export interface Messages {
   exportCsv: string;
   exportSaved: string;
   labelAutoStart: string;
+  labelAlarmSound: string;
+  testSound: string;
+  alarmActiveBanner: string;
+  stopAlarm: string;
   minutesShort: string;
   hoursShort: string;
 }
@@ -100,6 +104,10 @@ export const MESSAGES: Record<Language, Messages> = {
     exportCsv: "Ekspor CSV",
     exportSaved: "CSV disimpan ke:",
     labelAutoStart: "Jalankan otomatis saat Windows startup",
+    labelAlarmSound: "Nada Dering Alarm (Sistem Windows)",
+    testSound: "Uji Suara",
+    alarmActiveBanner: "Alarm baterai sedang berbunyi.",
+    stopAlarm: "Matikan Alarm",
     minutesShort: "mnt",
     hoursShort: "jam",
   },
@@ -151,6 +159,10 @@ export const MESSAGES: Record<Language, Messages> = {
     exportCsv: "Export CSV",
     exportSaved: "CSV saved to:",
     labelAutoStart: "Start automatically with Windows",
+    labelAlarmSound: "Alarm Ringtone (Windows System)",
+    testSound: "Test Sound",
+    alarmActiveBanner: "Battery alarm is currently ringing.",
+    stopAlarm: "Stop Alarm",
     minutesShort: "min",
     hoursShort: "h",
   },

@@ -6,6 +6,7 @@ export interface AppConfig {
   poll_interval_secs: number;
   language: Language;
   auto_start: boolean;
+  alarm_sound: string;
 }
 
 export interface BatterySample {
@@ -40,4 +41,5 @@ export interface DashboardSnapshotDto {
   status: BatteryStatusDto | null;
   history: BatterySample[];
   top_apps: ProcessLoad[];
+  alarm_active: string | null;
 }

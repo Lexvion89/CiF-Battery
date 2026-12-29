@@ -489,3 +489,43 @@ body {
 .checkbox-row input[type="checkbox"] {
   accent-color: var(--accent);
 }
+
+.alarm-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: rgba(248, 113, 113, 0.16);
+  border: 1px solid var(--danger);
+  color: #fee2e2;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #2b0707;
+  border-color: var(--danger);
+  font-weight: 600;
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+  border-color: var(--danger);
+}
+
+.sound-field {
+  margin-bottom: 14px;
+}
+
+.sound-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-picker select {
+  flex: 1;
+  min-width: 0;
+}

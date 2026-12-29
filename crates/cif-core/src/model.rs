@@ -8,6 +8,12 @@ pub enum Language {
     En,
 }
 
+pub const DEFAULT_ALARM_SOUND: &str = "Alarm01.wav";
+
+fn default_alarm_sound() -> String {
+    DEFAULT_ALARM_SOUND.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
     pub min_percent: u8,
@@ -16,6 +22,8 @@ pub struct AppConfig {
     pub language: Language,
     #[serde(default)]
     pub auto_start: bool,
+    #[serde(default = "default_alarm_sound")]
+    pub alarm_sound: String,
 }
 
 impl Default for AppConfig {
@@ -26,6 +34,7 @@ impl Default for AppConfig {
             poll_interval_secs: 60,
             language: Language::Id,
             auto_start: false,
+            alarm_sound: default_alarm_sound(),
         }
     }
 }

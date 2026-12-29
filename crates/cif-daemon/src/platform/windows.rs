@@ -1,16 +1,23 @@
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::os::windows::ffi::OsStrExt;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use cif_core::model::{AlertEvent, BatterySample, Language};
+use cif_core::config;
+use cif_core::model::{AlertEvent, AppConfig, BatterySample, Language};
 use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
-use tauri_winrt_notification::{Duration, Sound, Toast};
-use windows::core::PCWSTR;
+use tauri_winrt_notification::{Scenario, Toast, ToastDismissalReason};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
     SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
     SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
 };
-use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
+use windows::Win32::Media::Audio::{
+    PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_FLAGS, SND_LOOP,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
@@ -246,7 +253,84 @@ impl BatteryProvider for WindowsBatteryProvider {
 }
 
 #[derive(Default)]
-pub struct WindowsToastNotifier;
+pub struct AlarmState {
+    active_gen: std::sync::atomic::AtomicU64,
+    next_gen: std::sync::atomic::AtomicU64,
+}
+
+impl AlarmState {
+    pub fn is_ringing(&self) -> bool {
+        self.active_gen.load(Ordering::SeqCst) != 0
+    }
+
+    fn begin(&self) -> u64 {
+        let gen = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.active_gen.store(gen, Ordering::SeqCst);
+        gen
+    }
+
+    fn stop_if_gen(&self, expected: u64) {
+        if self
+            .active_gen
+            .compare_exchange(expected, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            stop_alarm_sound();
+            let _ = std::fs::remove_file(config::alarm_state_path());
+        }
+    }
+
+    pub fn stop(&self) {
+        self.active_gen.store(0, Ordering::SeqCst);
+        stop_alarm_sound();
+        let _ = std::fs::remove_file(config::alarm_state_path());
+    }
+}
+
+pub fn start_alarm_sound(sound_name: &str) {
+    let mut started = false;
+    if let Some(path) = config::resolve_system_sound(sound_name) {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        started = unsafe {
+            PlaySoundW(
+                PCWSTR(wide.as_ptr()),
+                HMODULE::default(),
+                SND_FILENAME | SND_ASYNC | SND_LOOP,
+            )
+            .as_bool()
+        };
+    }
+    if !started {
+        unsafe {
+            let _ = PlaySoundW(
+                w!("SystemExclamation"),
+                HMODULE::default(),
+                SND_ALIAS | SND_ASYNC | SND_LOOP,
+            );
+        }
+    }
+}
+
+pub fn stop_alarm_sound() {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR::null(), HMODULE::default(), SND_FLAGS(0));
+    }
+}
+
+#[derive(Default)]
+pub struct WindowsToastNotifier {
+    alarm: Arc<AlarmState>,
+}
+
+impl WindowsToastNotifier {
+    pub fn new(alarm: Arc<AlarmState>) -> Self {
+        Self { alarm }
+    }
+}
 
 impl Notifier for WindowsToastNotifier {
     fn notify(
@@ -254,13 +338,40 @@ impl Notifier for WindowsToastNotifier {
         _event: &AlertEvent,
         title: &str,
         body: &str,
-        _language: Language,
+        cfg: &AppConfig,
     ) -> CoreResult<()> {
+        let gen = self.alarm.begin();
+        let marker_path = config::alarm_state_path();
+        if let Some(parent) = marker_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&marker_path, format!("{title} — {body}"));
+        start_alarm_sound(&cfg.alarm_sound);
+
+        let stop_label = match cfg.language {
+            Language::Id => "Matikan Alarm",
+            Language::En => "Stop Alarm",
+        };
+        let alarm_act = Arc::clone(&self.alarm);
+        let alarm_dis = Arc::clone(&self.alarm);
+
         Toast::new(Toast::POWERSHELL_APP_ID)
+            .scenario(Scenario::Reminder)
             .title(title)
             .text1(body)
-            .sound(Some(Sound::Default))
-            .duration(Duration::Short)
+            .sound(None)
+            .add_button(stop_label, "stop_alarm")
+            .on_activated(move |_| {
+                alarm_act.stop_if_gen(gen);
+                Ok(())
+            })
+            .on_dismissed(move |reason| {
+                // Only silence if the user explicitly closed the toast, never on timeout.
+                if reason == Some(ToastDismissalReason::UserCanceled) {
+                    alarm_dis.stop_if_gen(gen);
+                }
+                Ok(())
+            })
             .show()
             .map_err(|e| format!("toast error: {e:?}"))?;
         Ok(())

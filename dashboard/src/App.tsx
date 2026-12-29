@@ -5,6 +5,7 @@ import {
   getConfig,
   getDashboardSnapshot,
   saveConfig,
+  stopAlarm,
 } from "./api";
 import { HealthCard } from "./components/HealthCard";
 import { HistoryChart } from "./components/HistoryChart";
@@ -18,6 +19,7 @@ export default function App() {
   const [status, setStatus] = useState<BatteryStatusDto | null>(null);
   const [history, setHistory] = useState<BatterySample[]>([]);
   const [apps, setApps] = useState<ProcessLoad[]>([]);
+  const [alarmActive, setAlarmActive] = useState<string | null>(null);
   const [hours, setHours] = useState<24 | 168>(24);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +43,7 @@ export default function App() {
       setStatus(snapshot.status);
       setHistory(snapshot.history);
       setApps(snapshot.top_apps);
+      setAlarmActive(snapshot.alarm_active);
     } catch (err) {
       if (seq !== requestSeq.current) return;
       setError(String(err));
@@ -81,6 +84,15 @@ export default function App() {
     setCfg(next);
   };
 
+  const handleStopAlarm = async () => {
+    try {
+      await stopAlarm();
+      setAlarmActive(null);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -115,6 +127,18 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {alarmActive && (
+        <div className="alarm-banner" role="alert">
+          <div>
+            <strong>{m.alarmActiveBanner}</strong>
+            <div className="small">{alarmActive}</div>
+          </div>
+          <button type="button" className="btn btn-danger" onClick={() => void handleStopAlarm()}>
+            {m.stopAlarm}
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="error-banner" role="alert">

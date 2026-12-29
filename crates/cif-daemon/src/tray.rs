@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cif_core::config;
@@ -12,10 +13,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::platform;
+use crate::platform::windows::{AlarmState, WindowsToastNotifier};
 use crate::polling::PollRunner;
 use crate::unix_now;
 
 struct TrayLabels {
+    stop_alarm: &'static str,
+    stop_alarm_active: &'static str,
     open_dashboard: &'static str,
     snooze: &'static str,
     cancel_snooze: &'static str,
@@ -26,6 +30,8 @@ struct TrayLabels {
 fn labels(lang: Language) -> TrayLabels {
     match lang {
         Language::Id => TrayLabels {
+            stop_alarm: "Matikan Alarm",
+            stop_alarm_active: "Matikan Alarm (Aktif!)",
             open_dashboard: "Buka Dashboard",
             snooze: "Jeda Notifikasi 1 Jam",
             cancel_snooze: "Batalkan Jeda Notifikasi",
@@ -33,6 +39,8 @@ fn labels(lang: Language) -> TrayLabels {
             exit: "Keluar",
         },
         Language::En => TrayLabels {
+            stop_alarm: "Stop Alarm",
+            stop_alarm_active: "Stop Alarm (Ringing!)",
             open_dashboard: "Open Dashboard",
             snooze: "Snooze Alerts 1 Hour",
             cancel_snooze: "Cancel Snooze",
@@ -120,10 +128,12 @@ fn launch_dashboard(child: &mut Option<Child>) {
 
 struct TrayMenuHandles {
     status_item: MenuItem,
+    stop_alarm_item: MenuItem,
     open_item: MenuItem,
     snooze_item: MenuItem,
     lang_item: MenuItem,
     exit_item: MenuItem,
+    stop_alarm_id: MenuId,
     open_id: MenuId,
     snooze_id: MenuId,
     lang_id: MenuId,
@@ -133,11 +143,13 @@ struct TrayMenuHandles {
 fn create_tray(cfg: &AppConfig) -> Option<(TrayIcon, TrayMenuHandles)> {
     let lbl = labels(cfg.language);
     let status_item = MenuItem::new(format_status(None, cfg.language), false, None);
+    let stop_alarm_item = MenuItem::new(lbl.stop_alarm, false, None);
     let open_item = MenuItem::new(lbl.open_dashboard, true, None);
     let snooze_item = MenuItem::new(lbl.snooze, true, None);
     let lang_item = MenuItem::new(lbl.toggle_lang, true, None);
     let exit_item = MenuItem::new(lbl.exit, true, None);
 
+    let stop_alarm_id = stop_alarm_item.id().clone();
     let open_id = open_item.id().clone();
     let snooze_id = snooze_item.id().clone();
     let lang_id = lang_item.id().clone();
@@ -147,6 +159,7 @@ fn create_tray(cfg: &AppConfig) -> Option<(TrayIcon, TrayMenuHandles)> {
     let _ = menu.append_items(&[
         &status_item,
         &PredefinedMenuItem::separator(),
+        &stop_alarm_item,
         &open_item,
         &snooze_item,
         &lang_item,
@@ -173,10 +186,12 @@ fn create_tray(cfg: &AppConfig) -> Option<(TrayIcon, TrayMenuHandles)> {
         tray,
         TrayMenuHandles {
             status_item,
+            stop_alarm_item,
             open_item,
             snooze_item,
             lang_item,
             exit_item,
+            stop_alarm_id,
             open_id,
             snooze_id,
             lang_id,
@@ -201,10 +216,17 @@ fn refresh_labels(
     sample: Option<&BatterySample>,
     lang: Language,
     snoozed: bool,
+    ringing: bool,
 ) {
     let lbl = labels(lang);
     let status_text = format_status(sample, lang);
     handles.status_item.set_text(&status_text);
+    handles.stop_alarm_item.set_text(if ringing {
+        lbl.stop_alarm_active
+    } else {
+        lbl.stop_alarm
+    });
+    handles.stop_alarm_item.set_enabled(ringing);
     handles.open_item.set_text(lbl.open_dashboard);
     handles.snooze_item.set_text(if snoozed {
         lbl.cancel_snooze
@@ -213,7 +235,12 @@ fn refresh_labels(
     });
     handles.lang_item.set_text(lbl.toggle_lang);
     handles.exit_item.set_text(lbl.exit);
-    let _ = tray.set_tooltip(Some(format!("CiF Battery — {status_text}")));
+    let tooltip = if ringing {
+        format!("CiF Battery — [ALARM] {status_text}")
+    } else {
+        format!("CiF Battery — {status_text}")
+    };
+    let _ = tray.set_tooltip(Some(tooltip));
 }
 
 pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
@@ -221,30 +248,30 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
         return;
     };
 
+    // Clear any leftover marker from a previous unclean exit.
+    let _ = std::fs::remove_file(config::alarm_state_path());
+
     let mut last_autostart = cfg.auto_start;
     if last_autostart {
         sync_autostart(true);
     }
 
+    let alarm = Arc::new(AlarmState::default());
+    let notifier = WindowsToastNotifier::new(Arc::clone(&alarm));
     let mut processes = platform::SysinfoProcessProvider::new();
     let battery = platform::default_battery_provider();
-    let notifier = platform::default_notifier();
     let mut dashboard_child: Option<Child> = None;
 
     let now_unix = unix_now();
-    let mut last_sample = runner.tick(
-        now_unix,
-        &cfg,
-        battery.as_ref(),
-        &mut processes,
-        notifier.as_ref(),
-    );
+    let mut last_sample = runner.tick(now_unix, &cfg, battery.as_ref(), &mut processes, &notifier);
+    let mut last_ringing = alarm.is_ringing();
     refresh_labels(
         &handles,
         &tray,
         last_sample.as_ref(),
         cfg.language,
         runner.alert_sm.is_snoozed(now_unix),
+        last_ringing,
     );
 
     let mut next_poll = Instant::now() + Duration::from_secs(cfg.poll_interval_secs);
@@ -258,27 +285,27 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                 sync_autostart(last_autostart);
             }
             let ts = unix_now();
-            last_sample = runner.tick(
-                ts,
-                &cfg,
-                battery.as_ref(),
-                &mut processes,
-                notifier.as_ref(),
-            );
+            last_sample = runner.tick(ts, &cfg, battery.as_ref(), &mut processes, &notifier);
+            last_ringing = alarm.is_ringing();
             refresh_labels(
                 &handles,
                 &tray,
                 last_sample.as_ref(),
                 cfg.language,
                 runner.alert_sm.is_snoozed(ts),
+                last_ringing,
             );
             next_poll = Instant::now() + Duration::from_secs(cfg.poll_interval_secs);
         }
 
-        let wait_ms = next_poll
+        // While ringing, wake every 500ms so stopping from Dashboard or Toast updates promptly.
+        let mut wait_ms = next_poll
             .saturating_duration_since(Instant::now())
             .as_millis()
             .min(u32::MAX as u128) as u32;
+        if alarm.is_ringing() {
+            wait_ms = wait_ms.min(500);
+        }
 
         unsafe {
             let _ = MsgWaitForMultipleObjectsEx(None, wait_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -289,8 +316,38 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
             }
         }
 
+        // Sync if Dashboard cleared alarm.active or a Toast callback stopped the alarm.
+        if alarm.is_ringing() && !config::alarm_state_path().exists() {
+            alarm.stop();
+            tracing::info!("alarm stopped from dashboard");
+        }
+        let ringing_now = alarm.is_ringing();
+        if ringing_now != last_ringing {
+            last_ringing = ringing_now;
+            refresh_labels(
+                &handles,
+                &tray,
+                last_sample.as_ref(),
+                cfg.language,
+                runner.alert_sm.is_snoozed(unix_now()),
+                last_ringing,
+            );
+        }
+
         while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == handles.open_id {
+            if event.id == handles.stop_alarm_id {
+                alarm.stop();
+                last_ringing = false;
+                tracing::info!("alarm stopped from system tray");
+                refresh_labels(
+                    &handles,
+                    &tray,
+                    last_sample.as_ref(),
+                    cfg.language,
+                    runner.alert_sm.is_snoozed(unix_now()),
+                    false,
+                );
+            } else if event.id == handles.open_id {
                 launch_dashboard(&mut dashboard_child);
             } else if event.id == handles.snooze_id {
                 let ts = unix_now();
@@ -299,6 +356,10 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                     tracing::info!("alert snooze canceled");
                 } else {
                     runner.alert_sm.snooze_until(ts + 3600);
+                    if alarm.is_ringing() {
+                        alarm.stop();
+                        last_ringing = false;
+                    }
                     tracing::info!("alerts snoozed for 1 hour");
                 }
                 refresh_labels(
@@ -307,6 +368,7 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                     last_sample.as_ref(),
                     cfg.language,
                     runner.alert_sm.is_snoozed(ts),
+                    last_ringing,
                 );
             } else if event.id == handles.lang_id {
                 cfg = config::load_or_default(&config::config_path());
@@ -323,8 +385,10 @@ pub fn run_tray_loop(mut runner: PollRunner, mut cfg: AppConfig) {
                     last_sample.as_ref(),
                     cfg.language,
                     runner.alert_sm.is_snoozed(unix_now()),
+                    last_ringing,
                 );
             } else if event.id == handles.exit_id {
+                alarm.stop();
                 drop(tray);
                 return;
             }

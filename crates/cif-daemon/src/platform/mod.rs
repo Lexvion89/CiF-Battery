@@ -23,7 +23,7 @@ pub fn default_battery_provider() -> Box<dyn BatteryProvider> {
 pub fn default_notifier() -> Box<dyn Notifier> {
     #[cfg(windows)]
     {
-        Box::new(windows::WindowsToastNotifier)
+        Box::new(windows::WindowsToastNotifier::default())
     }
     #[cfg(not(windows))]
     {

@@ -19,6 +19,7 @@ pub struct DashboardSnapshotDto {
     pub status: Option<BatteryStatusDto>,
     pub history: Vec<BatterySample>,
     pub top_apps: Vec<ProcessLoad>,
+    pub alarm_active: Option<String>,
 }
 
 fn unix_now() -> i64 {
@@ -33,6 +34,21 @@ fn build_status_dto(sample: BatterySample) -> BatteryStatusDto {
         wear_level_pct: wear_level_pct(sample.design_capacity_mwh, sample.full_charge_capacity_mwh),
         eta_minutes: estimate_eta_minutes(&sample),
         sample,
+    }
+}
+
+fn read_alarm_state(alarm_path: &Path) -> Option<String> {
+    std::fs::read_to_string(alarm_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn stop_alarm_at_path(alarm_path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(alarm_path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -54,15 +70,18 @@ fn downsample_samples<T: Clone>(items: Vec<T>, max_points: usize) -> Vec<T> {
 
 pub fn dashboard_snapshot_from_db(
     db_path: &Path,
+    alarm_path: &Path,
     hours: u32,
     limit: usize,
     now_unix: i64,
 ) -> Result<DashboardSnapshotDto, String> {
+    let alarm_active = read_alarm_state(alarm_path);
     if !db_path.exists() {
         return Ok(DashboardSnapshotDto {
             status: None,
             history: Vec::new(),
             top_apps: Vec::new(),
+            alarm_active,
         });
     }
     let store = Store::open_read_only(db_path).map_err(|e| e.to_string())?;
@@ -84,6 +103,7 @@ pub fn dashboard_snapshot_from_db(
         status,
         history,
         top_apps,
+        alarm_active,
     })
 }
 
@@ -134,7 +154,13 @@ pub fn get_dashboard_snapshot(
     hours: u32,
     limit: Option<usize>,
 ) -> Result<DashboardSnapshotDto, String> {
-    dashboard_snapshot_from_db(&config::db_path(), hours, limit.unwrap_or(10), unix_now())
+    dashboard_snapshot_from_db(
+        &config::db_path(),
+        &config::alarm_state_path(),
+        hours,
+        limit.unwrap_or(10),
+        unix_now(),
+    )
 }
 
 #[tauri::command]
@@ -183,6 +209,48 @@ pub fn export_battery_csv(hours: u32) -> Result<String, String> {
     )
 }
 
+#[tauri::command]
+pub fn list_system_sounds() -> Vec<String> {
+    config::list_system_sounds()
+}
+
+#[tauri::command]
+pub fn preview_alarm_sound(sound: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME};
+
+        let mut played = false;
+        if let Some(path) = config::resolve_system_sound(&sound) {
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            played = unsafe {
+                PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_ASYNC).as_bool()
+            };
+        }
+        if !played {
+            unsafe {
+                let _ = PlaySoundW(w!("SystemExclamation"), None, SND_ALIAS | SND_ASYNC);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = sound;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_alarm() -> Result<(), String> {
+    stop_alarm_at_path(&config::alarm_state_path())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,19 +267,23 @@ mod tests {
     #[test]
     fn missing_db_returns_empty_without_error() {
         let missing = temp_path("missing", "db");
+        let alarm = temp_path("alarm", "active");
         assert!(battery_history_from_db(&missing, 24, 100_000)
             .unwrap()
             .is_empty());
-        let snap = dashboard_snapshot_from_db(&missing, 24, 10, 100_000).unwrap();
+        let snap = dashboard_snapshot_from_db(&missing, &alarm, 24, 10, 100_000).unwrap();
         assert_eq!(snap.status, None);
         assert!(snap.history.is_empty());
         assert!(snap.top_apps.is_empty());
+        assert_eq!(snap.alarm_active, None);
     }
 
     #[test]
     fn reads_snapshot_and_exports_csv_read_only() {
         let path = temp_path("populated", "db");
+        let alarm = temp_path("populated_alarm", "active");
         let csv_path = temp_path("export", "csv");
+        std::fs::write(&alarm, "CiF Battery — Cabut Charger").unwrap();
         let mut store = Store::open(&path).unwrap();
         let now = 200_000;
         store
@@ -253,7 +325,7 @@ mod tests {
             .unwrap();
         drop(store);
 
-        let snap = dashboard_snapshot_from_db(&path, 1, 10, now).unwrap();
+        let snap = dashboard_snapshot_from_db(&path, &alarm, 1, 10, now).unwrap();
         let status = snap.status.unwrap();
         assert_eq!(status.sample.percent, 82);
         assert_eq!(status.wear_level_pct, Some(10.0));
@@ -261,6 +333,14 @@ mod tests {
         assert_eq!(snap.history.len(), 1);
         assert_eq!(snap.top_apps.len(), 1);
         assert_eq!(snap.top_apps[0].app_name, "code.exe");
+        assert_eq!(
+            snap.alarm_active.as_deref(),
+            Some("CiF Battery — Cabut Charger")
+        );
+
+        stop_alarm_at_path(&alarm).unwrap();
+        assert_eq!(read_alarm_state(&alarm), None);
+        stop_alarm_at_path(&alarm).unwrap();
 
         assert!(csv_output_path(24).ends_with("cif-battery-report-24h.csv"));
         assert!(csv_output_path(168).ends_with("cif-battery-report-168h.csv"));
@@ -304,6 +384,7 @@ mod tests {
             poll_interval_secs: 60,
             language: Language::En,
             auto_start: true,
+            alarm_sound: "Alarm02.wav".into(),
         };
         save_config_to_path(&path, &ok).unwrap();
         assert_eq!(config::load_or_default(&path), ok);

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { listSystemSounds, previewAlarmSound } from "../api";
 import type { AppConfig, Language } from "../types";
 import { MESSAGES } from "../i18n/messages";
 import { parseStrictInt, validateConfig } from "../utils/format";
@@ -16,6 +17,8 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
   const [intervalText, setIntervalText] = useState(String(cfg.poll_interval_secs));
   const [language, setLanguage] = useState<Language>(cfg.language);
   const [autoStart, setAutoStart] = useState(cfg.auto_start);
+  const [alarmSound, setAlarmSound] = useState(cfg.alarm_sound);
+  const [systemSounds, setSystemSounds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -39,6 +42,27 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
     setAutoStart(cfg.auto_start);
   }, [cfg.auto_start]);
 
+  useEffect(() => {
+    setAlarmSound(cfg.alarm_sound);
+  }, [cfg.alarm_sound]);
+
+  useEffect(() => {
+    let active = true;
+    void listSystemSounds()
+      .then((list) => {
+        if (active) setSystemSounds(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const soundOptions =
+    alarmSound && !systemSounds.includes(alarmSound)
+      ? [alarmSound, ...systemSounds]
+      : systemSounds;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -48,6 +72,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
       poll_interval_secs: parseStrictInt(intervalText),
       language,
       auto_start: autoStart,
+      alarm_sound: alarmSound,
     };
     const err = validateConfig(next, lang);
     if (err) {
@@ -112,6 +137,30 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
               <option value="en">English</option>
             </select>
           </label>
+        </div>
+        <div className="field sound-field">
+          <span>{m.labelAlarmSound}</span>
+          <div className="sound-picker">
+            <select
+              aria-label={m.labelAlarmSound}
+              value={alarmSound}
+              onChange={(e) => setAlarmSound(e.target.value)}
+            >
+              {soundOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name.replace(/\.wav$/i, "")}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn"
+              disabled={!alarmSound}
+              onClick={() => void previewAlarmSound(alarmSound)}
+            >
+              {m.testSound}
+            </button>
+          </div>
         </div>
         <label className="checkbox-row">
           <input
