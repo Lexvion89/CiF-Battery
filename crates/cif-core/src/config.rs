@@ -36,6 +36,39 @@ pub fn system_sounds_dir() -> PathBuf {
         .join("Media")
 }
 
+const AUDIO_EXTENSIONS: [&str; 6] = ["wav", "mp3", "m4a", "wma", "flac", "ogg"];
+
+pub fn is_wav_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+}
+
+pub fn has_audio_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| AUDIO_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)))
+}
+
+fn is_windows_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+pub fn is_custom_audio_path(value: &str) -> bool {
+    if value.is_empty()
+        || value.contains('\0')
+        || value.starts_with(r"\\")
+        || value.starts_with("//")
+    {
+        return false;
+    }
+    let path = Path::new(value);
+    let is_abs = is_windows_drive_path(value) || path.is_absolute();
+    let has_parent_dir = value.split(['/', '\\']).any(|seg| seg == "..");
+    is_abs && !has_parent_dir && has_audio_extension(path)
+}
+
 pub fn is_valid_sound_name(name: &str) -> bool {
     if name.is_empty()
         || name.contains(['/', '\\', '\0'])
@@ -46,6 +79,10 @@ pub fn is_valid_sound_name(name: &str) -> bool {
     }
     let mut comps = Path::new(name).components();
     matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+}
+
+pub fn is_valid_alarm_sound(value: &str) -> bool {
+    is_valid_sound_name(value) || is_custom_audio_path(value)
 }
 
 pub fn list_wav_files_in(dir: &Path) -> Vec<String> {
@@ -98,8 +135,36 @@ pub fn resolve_system_sound_in(dir: &Path, name: &str) -> Option<PathBuf> {
         .map(|first| dir.join(first))
 }
 
-pub fn resolve_system_sound(name: &str) -> Option<PathBuf> {
-    resolve_system_sound_in(&system_sounds_dir(), name)
+pub fn resolve_alarm_sound_in(system_dir: &Path, value: &str) -> Option<PathBuf> {
+    if is_custom_audio_path(value) {
+        let custom = PathBuf::from(value);
+        if custom.is_file() {
+            return Some(custom);
+        }
+    }
+    resolve_system_sound_in(system_dir, value)
+}
+
+pub fn resolve_alarm_sound(value: &str) -> Option<PathBuf> {
+    resolve_alarm_sound_in(&system_sounds_dir(), value)
+}
+
+/// Converts a local filesystem path into a percent-encoded `file:///` URI for WinRT `Uri::CreateUri`.
+pub fn path_to_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let stripped = raw.trim_start_matches('/');
+    let mut uri = String::from("file:///");
+    for (idx, b) in stripped.bytes().enumerate() {
+        let keep = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/')
+            || (idx == 1 && b == b':');
+        if keep {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -110,7 +175,7 @@ pub enum ConfigError {
     OutOfBounds { min: u8, max: u8 },
     #[error("poll_interval_secs must be at least 10, got {0}")]
     PollIntervalTooShort(u64),
-    #[error("invalid alarm_sound filename: {0}")]
+    #[error("invalid alarm_sound path or filename: {0}")]
     InvalidAlarmSound(String),
     #[error("failed to write config: {0}")]
     Io(String),
@@ -134,7 +199,7 @@ pub fn validate(cfg: &AppConfig) -> Result<(), ConfigError> {
     if cfg.poll_interval_secs < 10 {
         return Err(ConfigError::PollIntervalTooShort(cfg.poll_interval_secs));
     }
-    if !is_valid_sound_name(&cfg.alarm_sound) {
+    if !is_valid_alarm_sound(&cfg.alarm_sound) {
         return Err(ConfigError::InvalidAlarmSound(cfg.alarm_sound.clone()));
     }
     Ok(())
@@ -307,6 +372,46 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_audio_paths_validate_resolve_and_encode_uris() {
+        assert!(is_valid_alarm_sound(r"C:\Users\Budi\Music\alarm.mp3"));
+        assert!(is_valid_alarm_sound(r"D:\Sounds\custom.WAV"));
+        assert!(!is_valid_alarm_sound(r"\\server\share\alarm.mp3"));
+        assert!(!is_valid_alarm_sound(r"C:\Users\Budi\..\secret.mp3"));
+        assert!(!is_valid_alarm_sound(r"C:\Users\Budi\app.exe"));
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let sys_dir = std::env::temp_dir().join(format!("cif_sys_{nanos}"));
+        let user_dir = std::env::temp_dir().join(format!("cif_user_{nanos}"));
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::create_dir_all(&user_dir).unwrap();
+        let default_wav = sys_dir.join(DEFAULT_ALARM_SOUND);
+        let custom_mp3 = user_dir.join("my ring #1.mp3");
+        std::fs::write(&default_wav, b"RIFF").unwrap();
+        std::fs::write(&custom_mp3, b"ID3").unwrap();
+
+        assert_eq!(
+            resolve_alarm_sound_in(&sys_dir, &custom_mp3.to_string_lossy()),
+            Some(custom_mp3.clone())
+        );
+        // Deleted custom file falls back cleanly to Windows default sound.
+        let missing_mp3 = user_dir.join("deleted.mp3");
+        assert_eq!(
+            resolve_alarm_sound_in(&sys_dir, &missing_mp3.to_string_lossy()),
+            Some(default_wav)
+        );
+        assert_eq!(
+            path_to_file_uri(Path::new(r"C:\Users\Budi\My Song #1 (50%).mp3")),
+            "file:///C:/Users/Budi/My%20Song%20%231%20%2850%25%29.mp3"
+        );
+
+        let _ = std::fs::remove_dir_all(&sys_dir);
+        let _ = std::fs::remove_dir_all(&user_dir);
     }
 
     #[test]

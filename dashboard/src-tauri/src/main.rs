@@ -49,6 +49,8 @@ fn main() {
             commands::export_battery_csv,
             commands::list_system_sounds,
             commands::preview_alarm_sound,
+            commands::stop_preview_sound,
+            commands::pick_alarm_sound_file,
             commands::get_alarm_state,
             commands::stop_alarm,
         ])

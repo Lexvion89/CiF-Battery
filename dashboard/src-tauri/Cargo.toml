@@ -16,4 +16,13 @@ serde_json = "1"
 tauri = { version = "2", features = [] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Threading"] }
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Media_Core",
+    "Media_Playback",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+] }

@@ -1,5 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { listSystemSounds, previewAlarmSound } from "../api";
+import {
+  listSystemSounds,
+  pickAlarmSoundFile,
+  previewAlarmSound,
+  stopPreviewSound,
+} from "../api";
 import type { AppConfig, Language } from "../types";
 import { MESSAGES } from "../i18n/messages";
 import { parseStrictInt, validateConfig } from "../utils/format";
@@ -8,6 +13,18 @@ interface Props {
   cfg: AppConfig;
   lang: Language;
   onSave: (next: AppConfig) => Promise<void>;
+}
+
+function isCustomSoundPath(value: string): boolean {
+  return value.includes("\\") || value.includes("/");
+}
+
+function formatSoundOption(value: string, customPrefix: string): string {
+  if (isCustomSoundPath(value)) {
+    const file = value.split(/[/\\]/).pop() ?? value;
+    return `${customPrefix}: ${file}`;
+  }
+  return value.replace(/\.wav$/i, "");
 }
 
 export function SettingsPanel({ cfg, lang, onSave }: Props) {
@@ -19,6 +36,7 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
   const [autoStart, setAutoStart] = useState(cfg.auto_start);
   const [alarmSound, setAlarmSound] = useState(cfg.alarm_sound);
   const [systemSounds, setSystemSounds] = useState<string[]>([]);
+  const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -63,10 +81,34 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
     ? systemSounds
     : [effectiveAlarmSound, ...systemSounds];
 
+  const handleBrowseSound = () => {
+    setFeedback(null);
+    void pickAlarmSoundFile()
+      .then((picked) => {
+        if (picked) {
+          setAlarmSound(picked);
+          if (previewing) {
+            setPreviewing(false);
+            void stopPreviewSound().catch(() => {});
+          }
+        }
+      })
+      .catch((err) => {
+        setFeedback({ kind: "err", text: String(err) });
+      });
+  };
+
   const handlePreviewSound = () => {
+    setPreviewing(true);
     void previewAlarmSound(effectiveAlarmSound).catch((err) => {
+      setPreviewing(false);
       setFeedback({ kind: "err", text: String(err) });
     });
+  };
+
+  const handleStopPreview = () => {
+    setPreviewing(false);
+    void stopPreviewSound().catch(() => {});
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -149,23 +191,36 @@ export function SettingsPanel({ cfg, lang, onSave }: Props) {
           <div className="sound-picker">
             <select
               aria-label={m.labelAlarmSound}
+              title={effectiveAlarmSound}
               value={effectiveAlarmSound}
-              onChange={(e) => setAlarmSound(e.target.value)}
+              onChange={(e) => {
+                setAlarmSound(e.target.value);
+                if (previewing) handleStopPreview();
+              }}
             >
               {soundOptions.map((name) => (
                 <option key={name} value={name}>
-                  {name.replace(/\.wav$/i, "")}
+                  {formatSoundOption(name, m.customSoundPrefix)}
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="btn"
-              onClick={handlePreviewSound}
-            >
+            <button type="button" className="btn" onClick={handleBrowseSound}>
+              {m.browseSound}
+            </button>
+            <button type="button" className="btn" onClick={handlePreviewSound}>
               {m.testSound}
             </button>
+            {previewing && (
+              <button type="button" className="btn" onClick={handleStopPreview}>
+                {m.stopPreview}
+              </button>
+            )}
           </div>
+          {isCustomSoundPath(effectiveAlarmSound) && (
+            <span className="muted small sound-path" title={effectiveAlarmSound}>
+              {effectiveAlarmSound}
+            </span>
+          )}
         </div>
         <label className="checkbox-row">
           <input

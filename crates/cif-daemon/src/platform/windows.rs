@@ -8,7 +8,9 @@ use cif_core::model::{AlertEvent, AppConfig, BatterySample, Language};
 use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
 use windows::core::{h, w, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::Foundation::TypedEventHandler;
+use windows::Foundation::{TypedEventHandler, Uri};
+use windows::Media::Core::MediaSource;
+use windows::Media::Playback::MediaPlayer;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
     SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
@@ -271,6 +273,7 @@ struct ActiveAlarm {
     event: AlertEvent,
     marker_written: bool,
     toast: Option<ActiveToast>,
+    player: Option<MediaPlayer>,
 }
 
 #[derive(Default)]
@@ -282,6 +285,13 @@ struct AlarmInner {
 #[derive(Default)]
 pub struct AlarmState {
     inner: std::sync::Mutex<AlarmInner>,
+}
+
+fn close_player(player: Option<MediaPlayer>) {
+    if let Some(p) = player {
+        let _ = p.Pause();
+        let _ = p.Close();
+    }
 }
 
 fn dismiss_toast(active_toast: Option<ActiveToast>) {
@@ -321,9 +331,12 @@ impl AlarmState {
     }
 
     fn start(&self, event: &AlertEvent, title: &str, body: &str, sound_name: &str) -> u64 {
-        let prev_toast = {
+        let (gen, prev_toast, prev_player) = {
             let mut inner = self.lock_inner();
-            let prev = inner.active.take().and_then(|a| a.toast);
+            let (prev_toast, prev_player) = match inner.active.take() {
+                Some(a) => (a.toast, a.player),
+                None => (None, None),
+            };
             inner.next_gen = inner.next_gen.saturating_add(1);
             let gen = inner.next_gen;
 
@@ -332,20 +345,23 @@ impl AlarmState {
                 let _ = std::fs::create_dir_all(parent);
             }
             let marker_written = std::fs::write(&marker_path, format!("{title} — {body}")).is_ok();
-            start_alarm_sound(sound_name);
+            stop_alarm_sound();
+            let player = start_alarm_sound(sound_name);
 
             inner.active = Some(ActiveAlarm {
                 gen,
                 event: event.clone(),
                 marker_written,
                 toast: None,
+                player,
             });
-            (gen, prev)
+            (gen, prev_toast, prev_player)
         };
-        if prev_toast.1.is_some() {
-            dismiss_toast(prev_toast.1);
+        close_player(prev_player);
+        if prev_toast.is_some() {
+            dismiss_toast(prev_toast);
         }
-        prev_toast.0
+        gen
     }
 
     fn attach_toast(&self, gen: u64, active_toast: ActiveToast) {
@@ -364,35 +380,37 @@ impl AlarmState {
     }
 
     fn stop_if_gen(&self, expected: u64) {
-        let toast_to_hide = {
+        let to_cleanup = {
             let mut inner = self.lock_inner();
             if inner.active.as_ref().is_some_and(|a| a.gen == expected) {
-                let toast = inner.active.take().and_then(|a| a.toast);
+                let active = inner.active.take();
                 stop_alarm_sound();
                 let _ = std::fs::remove_file(config::alarm_state_path());
-                Some(toast)
+                active.map(|a| (a.toast, a.player))
             } else {
                 None
             }
         };
-        // Hide toast outside lock so WinRT Dismissed callbacks cannot deadlock.
-        if let Some(toast) = toast_to_hide {
+        // Stop MediaPlayer and hide toast outside lock so WinRT callbacks cannot deadlock.
+        if let Some((toast, player)) = to_cleanup {
+            close_player(player);
             dismiss_toast(toast);
         }
     }
 
     pub fn stop(&self) {
-        let toast_to_hide = {
+        let to_cleanup = {
             let mut inner = self.lock_inner();
             if let Some(active) = inner.active.take() {
                 stop_alarm_sound();
                 let _ = std::fs::remove_file(config::alarm_state_path());
-                Some(active.toast)
+                Some((active.toast, active.player))
             } else {
                 None
             }
         };
-        if let Some(toast) = toast_to_hide {
+        if let Some((toast, player)) = to_cleanup {
+            close_player(player);
             dismiss_toast(toast);
         }
     }
@@ -414,22 +432,36 @@ pub fn current_on_ac() -> Option<bool> {
     }
 }
 
-pub fn start_alarm_sound(sound_name: &str) {
+fn start_media_player(path: &std::path::Path, looping: bool) -> Option<MediaPlayer> {
+    let uri = Uri::CreateUri(&HSTRING::from(config::path_to_file_uri(path))).ok()?;
+    let source = MediaSource::CreateFromUri(&uri).ok()?;
+    let player = MediaPlayer::new().ok()?;
+    player.SetIsLoopingEnabled(looping).ok()?;
+    player.SetSource(&source).ok()?;
+    player.Play().ok()?;
+    Some(player)
+}
+
+pub fn start_alarm_sound(sound_name: &str) -> Option<MediaPlayer> {
     let mut started = false;
-    if let Some(path) = config::resolve_system_sound(sound_name) {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        started = unsafe {
-            PlaySoundW(
-                PCWSTR(wide.as_ptr()),
-                HMODULE::default(),
-                SND_FILENAME | SND_ASYNC | SND_LOOP,
-            )
-            .as_bool()
-        };
+    if let Some(path) = config::resolve_alarm_sound(sound_name) {
+        if config::is_wav_path(&path) {
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            started = unsafe {
+                PlaySoundW(
+                    PCWSTR(wide.as_ptr()),
+                    HMODULE::default(),
+                    SND_FILENAME | SND_ASYNC | SND_LOOP,
+                )
+                .as_bool()
+            };
+        } else if let Some(player) = start_media_player(&path, true) {
+            return Some(player);
+        }
     }
     if !started {
         unsafe {
@@ -440,6 +472,7 @@ pub fn start_alarm_sound(sound_name: &str) {
             );
         }
     }
+    None
 }
 
 pub fn stop_alarm_sound() {

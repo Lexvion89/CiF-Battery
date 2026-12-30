@@ -214,24 +214,72 @@ pub fn list_system_sounds() -> Vec<String> {
     config::list_system_sounds()
 }
 
+#[cfg(windows)]
+fn preview_player_slot() -> &'static std::sync::Mutex<Option<windows::Media::Playback::MediaPlayer>>
+{
+    static SLOT: std::sync::OnceLock<
+        std::sync::Mutex<Option<windows::Media::Playback::MediaPlayer>>,
+    > = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(windows)]
+fn stop_preview_audio() {
+    use windows::core::PCWSTR;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_FLAGS};
+
+    unsafe {
+        let _ = PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0));
+    }
+    let prev = preview_player_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(player) = prev {
+        let _ = player.Pause();
+        let _ = player.Close();
+    }
+}
+
 #[tauri::command]
 pub fn preview_alarm_sound(sound: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        use windows::core::{w, PCWSTR};
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Foundation::Uri;
+        use windows::Media::Core::MediaSource;
+        use windows::Media::Playback::MediaPlayer;
         use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME};
 
+        stop_preview_audio();
         let mut played = false;
-        if let Some(path) = config::resolve_system_sound(&sound) {
-            let wide: Vec<u16> = path
-                .as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            played = unsafe {
-                PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_ASYNC).as_bool()
-            };
+        if let Some(path) = config::resolve_alarm_sound(&sound) {
+            if config::is_wav_path(&path) {
+                let wide: Vec<u16> = path
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                played = unsafe {
+                    PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_ASYNC).as_bool()
+                };
+            } else if let Ok(uri) = Uri::CreateUri(&HSTRING::from(config::path_to_file_uri(&path)))
+            {
+                if let (Ok(source), Ok(player)) =
+                    (MediaSource::CreateFromUri(&uri), MediaPlayer::new())
+                {
+                    if player.SetIsLoopingEnabled(false).is_ok()
+                        && player.SetSource(&source).is_ok()
+                        && player.Play().is_ok()
+                    {
+                        *preview_player_slot()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(player);
+                        played = true;
+                    }
+                }
+            }
         }
         if !played {
             unsafe {
@@ -244,6 +292,61 @@ pub fn preview_alarm_sound(sound: String) -> Result<(), String> {
         let _ = sound;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn stop_preview_sound() -> Result<(), String> {
+    #[cfg(windows)]
+    stop_preview_audio();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_alarm_sound_file() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            use std::mem::size_of;
+            use windows::core::{PCWSTR, PWSTR};
+            use windows::Win32::UI::Controls::Dialogs::{
+                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+                OPENFILENAMEW,
+            };
+
+            let filter: Vec<u16> =
+                "Audio (*.wav;*.mp3;*.m4a;*.wma;*.flac;*.ogg)\0*.wav;*.mp3;*.m4a;*.wma;*.flac;*.ogg\0\0"
+                    .encode_utf16()
+                    .collect();
+            let mut file_buf = vec![0u16; 4096];
+            let mut ofn = OPENFILENAMEW {
+                lStructSize: size_of::<OPENFILENAMEW>() as u32,
+                lpstrFilter: PCWSTR(filter.as_ptr()),
+                lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+                nMaxFile: file_buf.len() as u32,
+                Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+                ..Default::default()
+            };
+            let ok = unsafe { GetOpenFileNameW(&mut ofn).as_bool() };
+            if !ok {
+                return Ok(None);
+            }
+            let len = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
+            let picked = String::from_utf16_lossy(&file_buf[..len]);
+            if !config::is_valid_alarm_sound(&picked) {
+                return Err(format!("unsupported audio path: {picked}"));
+            }
+            Ok(Some(picked))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(None)
+    }
 }
 
 #[tauri::command]

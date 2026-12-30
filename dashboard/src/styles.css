@@ -523,9 +523,16 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .sound-picker select {
   flex: 1;
-  min-width: 0;
+  min-width: 180px;
+}
+
+.sound-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
