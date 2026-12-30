@@ -6,8 +6,9 @@ use std::sync::Arc;
 use cif_core::config;
 use cif_core::model::{AlertEvent, AppConfig, BatterySample, Language};
 use cif_core::traits::{BatteryProvider, CoreResult, Notifier};
-use tauri_winrt_notification::{Scenario, Toast, ToastDismissalReason};
-use windows::core::{w, PCWSTR};
+use windows::core::{h, w, HSTRING, PCWSTR};
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::Foundation::TypedEventHandler;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
     SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
@@ -27,6 +28,10 @@ use windows::Win32::System::Power::{
     SYSTEM_BATTERY_STATE, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::UI::Notifications::{
+    ToastDismissalReason, ToastDismissedEventArgs, ToastNotification, ToastNotificationManager,
+    ToastNotifier,
+};
 
 #[derive(Default)]
 pub struct WindowsBatteryProvider;
@@ -251,10 +256,21 @@ impl BatteryProvider for WindowsBatteryProvider {
     }
 }
 
+const TOAST_APP_ID: &str =
+    r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe";
+const TOAST_TAG: &str = "cif-alarm";
+const TOAST_GROUP: &str = "cif-battery";
+
+struct ActiveToast {
+    notifier: ToastNotifier,
+    toast: ToastNotification,
+}
+
 struct ActiveAlarm {
     gen: u64,
     event: AlertEvent,
     marker_written: bool,
+    toast: Option<ActiveToast>,
 }
 
 #[derive(Default)]
@@ -266,6 +282,19 @@ struct AlarmInner {
 #[derive(Default)]
 pub struct AlarmState {
     inner: std::sync::Mutex<AlarmInner>,
+}
+
+fn dismiss_toast(active_toast: Option<ActiveToast>) {
+    if let Some(active) = active_toast {
+        let _ = active.notifier.Hide(&active.toast);
+    }
+    if let Ok(history) = ToastNotificationManager::History() {
+        let _ = history.RemoveGroupedTagWithId(
+            &HSTRING::from(TOAST_TAG),
+            &HSTRING::from(TOAST_GROUP),
+            &HSTRING::from(TOAST_APP_ID),
+        );
+    }
 }
 
 impl AlarmState {
@@ -292,39 +321,79 @@ impl AlarmState {
     }
 
     fn start(&self, event: &AlertEvent, title: &str, body: &str, sound_name: &str) -> u64 {
-        let mut inner = self.lock_inner();
-        inner.next_gen = inner.next_gen.saturating_add(1);
-        let gen = inner.next_gen;
+        let prev_toast = {
+            let mut inner = self.lock_inner();
+            let prev = inner.active.take().and_then(|a| a.toast);
+            inner.next_gen = inner.next_gen.saturating_add(1);
+            let gen = inner.next_gen;
 
-        let marker_path = config::alarm_state_path();
-        if let Some(parent) = marker_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let marker_path = config::alarm_state_path();
+            if let Some(parent) = marker_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let marker_written = std::fs::write(&marker_path, format!("{title} — {body}")).is_ok();
+            start_alarm_sound(sound_name);
+
+            inner.active = Some(ActiveAlarm {
+                gen,
+                event: event.clone(),
+                marker_written,
+                toast: None,
+            });
+            (gen, prev)
+        };
+        if prev_toast.1.is_some() {
+            dismiss_toast(prev_toast.1);
         }
-        let marker_written = std::fs::write(&marker_path, format!("{title} — {body}")).is_ok();
-        start_alarm_sound(sound_name);
+        prev_toast.0
+    }
 
-        inner.active = Some(ActiveAlarm {
-            gen,
-            event: event.clone(),
-            marker_written,
-        });
-        gen
+    fn attach_toast(&self, gen: u64, active_toast: ActiveToast) {
+        let orphan = {
+            let mut inner = self.lock_inner();
+            if let Some(active) = inner.active.as_mut().filter(|a| a.gen == gen) {
+                active.toast = Some(active_toast);
+                None
+            } else {
+                Some(active_toast)
+            }
+        };
+        if orphan.is_some() {
+            dismiss_toast(orphan);
+        }
     }
 
     fn stop_if_gen(&self, expected: u64) {
-        let mut inner = self.lock_inner();
-        if inner.active.as_ref().is_some_and(|a| a.gen == expected) {
-            inner.active = None;
-            stop_alarm_sound();
-            let _ = std::fs::remove_file(config::alarm_state_path());
+        let toast_to_hide = {
+            let mut inner = self.lock_inner();
+            if inner.active.as_ref().is_some_and(|a| a.gen == expected) {
+                let toast = inner.active.take().and_then(|a| a.toast);
+                stop_alarm_sound();
+                let _ = std::fs::remove_file(config::alarm_state_path());
+                Some(toast)
+            } else {
+                None
+            }
+        };
+        // Hide toast outside lock so WinRT Dismissed callbacks cannot deadlock.
+        if let Some(toast) = toast_to_hide {
+            dismiss_toast(toast);
         }
     }
 
     pub fn stop(&self) {
-        let mut inner = self.lock_inner();
-        if inner.active.take().is_some() {
-            stop_alarm_sound();
-            let _ = std::fs::remove_file(config::alarm_state_path());
+        let toast_to_hide = {
+            let mut inner = self.lock_inner();
+            if let Some(active) = inner.active.take() {
+                stop_alarm_sound();
+                let _ = std::fs::remove_file(config::alarm_state_path());
+                Some(active.toast)
+            } else {
+                None
+            }
+        };
+        if let Some(toast) = toast_to_hide {
+            dismiss_toast(toast);
         }
     }
 }
@@ -379,6 +448,47 @@ pub fn stop_alarm_sound() {
     }
 }
 
+fn build_alarm_toast_xml(
+    title: &str,
+    body: &str,
+    stop_label: &str,
+) -> windows::core::Result<XmlDocument> {
+    let xml = XmlDocument::new()?;
+    let toast_el = xml.CreateElement(h!("toast"))?;
+    toast_el.SetAttribute(h!("scenario"), h!("reminder"))?;
+
+    let visual_el = xml.CreateElement(h!("visual"))?;
+    let binding_el = xml.CreateElement(h!("binding"))?;
+    binding_el.SetAttribute(h!("template"), h!("ToastGeneric"))?;
+
+    let title_el = xml.CreateElement(h!("text"))?;
+    title_el.SetAttribute(h!("id"), h!("1"))?;
+    title_el.SetInnerText(&HSTRING::from(title))?;
+    binding_el.AppendChild(&title_el)?;
+
+    let body_el = xml.CreateElement(h!("text"))?;
+    body_el.SetAttribute(h!("id"), h!("2"))?;
+    body_el.SetInnerText(&HSTRING::from(body))?;
+    binding_el.AppendChild(&body_el)?;
+
+    visual_el.AppendChild(&binding_el)?;
+    toast_el.AppendChild(&visual_el)?;
+
+    let audio_el = xml.CreateElement(h!("audio"))?;
+    audio_el.SetAttribute(h!("silent"), h!("true"))?;
+    toast_el.AppendChild(&audio_el)?;
+
+    let actions_el = xml.CreateElement(h!("actions"))?;
+    let stop_btn = xml.CreateElement(h!("action"))?;
+    stop_btn.SetAttribute(h!("content"), &HSTRING::from(stop_label))?;
+    stop_btn.SetAttribute(h!("arguments"), h!("stop_alarm"))?;
+    actions_el.AppendChild(&stop_btn)?;
+    toast_el.AppendChild(&actions_el)?;
+
+    xml.AppendChild(&toast_el)?;
+    Ok(xml)
+}
+
 #[derive(Default)]
 pub struct WindowsToastNotifier {
     alarm: Arc<AlarmState>,
@@ -404,28 +514,37 @@ impl Notifier for WindowsToastNotifier {
             Language::Id => "Matikan Alarm",
             Language::En => "Stop Alarm",
         };
-        let alarm_act = Arc::clone(&self.alarm);
-        let alarm_dis = Arc::clone(&self.alarm);
+        let xml = build_alarm_toast_xml(title, body, stop_label)?;
+        let toast = ToastNotification::CreateToastNotification(&xml)?;
+        let _ = toast.SetTag(&HSTRING::from(TOAST_TAG));
+        let _ = toast.SetGroup(&HSTRING::from(TOAST_GROUP));
 
-        Toast::new(Toast::POWERSHELL_APP_ID)
-            .scenario(Scenario::Reminder)
-            .title(title)
-            .text1(body)
-            .sound(None)
-            .add_button(stop_label, "stop_alarm")
-            .on_activated(move |_| {
-                alarm_act.stop_if_gen(gen);
-                Ok(())
-            })
-            .on_dismissed(move |reason| {
+        let alarm_act = Arc::clone(&self.alarm);
+        toast.Activated(&TypedEventHandler::new(move |_, _| {
+            alarm_act.stop_if_gen(gen);
+            Ok(())
+        }))?;
+
+        let alarm_dis = Arc::clone(&self.alarm);
+        toast.Dismissed(&TypedEventHandler::new(
+            move |_, args: &Option<ToastDismissedEventArgs>| {
                 // Only silence if the user explicitly closed the toast, never on timeout.
-                if reason == Some(ToastDismissalReason::UserCanceled) {
+                if args
+                    .as_ref()
+                    .and_then(|a| a.Reason().ok())
+                    .is_some_and(|r| r == ToastDismissalReason::UserCanceled)
+                {
                     alarm_dis.stop_if_gen(gen);
                 }
                 Ok(())
-            })
-            .show()
-            .map_err(|e| format!("toast error: {e:?}"))?;
+            },
+        ))?;
+
+        let notifier =
+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(TOAST_APP_ID))?;
+        notifier.Show(&toast)?;
+        self.alarm
+            .attach_toast(gen, ActiveToast { notifier, toast });
         Ok(())
     }
 }
